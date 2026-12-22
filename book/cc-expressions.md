@@ -66,8 +66,12 @@ call to `comma`.
 
 ## Two other ways to make 42
 
-The parser has to respect both precedence and types. Predict which
-of these programs the compiler can translate.
+The seed can divide two 64-bit Forth cells. This compiler can
+generate C integer division only for operands up to 32 bits wide.
+If one operand is a `long long` and the other an `int`, C converts
+the `int` to `long long` before dividing.
+
+Both expressions give 42 in C. Which program can this compiler build?
 
 ```c example=compiler status=42
 int main(void) { return 50 - 2 * 4; }
@@ -105,11 +109,11 @@ the difference.
 <details>
 <summary>Check the division before trying to run it</summary>
 
-`84LL` makes the common type `long long`. The division instructions
-use only the low 32 bits of each operand. `cc-native-binop-emit`
-refuses this type even when both numbers are small. Expect
-`cc: line 1: error 131` on standard error, status 131 and no new
-executable.
+`84LL` makes the division a 64-bit operation. The final conversion
+to the `int` that `main` returns would come too late.
+`cc-native-binop-emit` refuses the operation even for small values.
+Expect `cc: line 1: error 131` on standard error, status 131 and
+no new executable.
 
 </details>
 

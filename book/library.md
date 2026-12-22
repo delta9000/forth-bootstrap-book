@@ -20,6 +20,14 @@ Save this job as `half.fth` and run `./seed-forth forth/010-lib.fth half.fth`.
 The seed loads the library, which reads the job. Expect silence and
 exit status 42.
 
+Could we replace `' half` with `token half find`? Trace it on paper.
+The interpreter [reuses the buffer](compiler-loop.md#what-the-loop-must-leave-alone)
+to read `find`, overwriting all four letters of `half`. So `find`
+looks up **itself**.
+
+The library defines tick as `: ' token find ;`. The two compiled
+calls run back to back, so `find` sees `half`. Now we have its address.
+
 ## Where should execute return?
 
 At the start of `execute` we have two addresses.
@@ -308,6 +316,12 @@ In `: constant : push-body, 0 state ! ;` the inner colon compiles as a
 call. When `constant` runs, that call reads `half`, builds its header
 and enters compile mode. `push-body,` takes the waiting 21 and writes
 an 18-byte push followed by a return. `0 state !` restores interpretation.
+
+Why 18 bytes? The [seed's literal](compiler-loop.md#a-name-gets-the-first-chance)
+took 15. Both versions use ten bytes to load the two halves of 21.
+To save the previous top of stack, the seed spends five bytes
+calling `dpush`. The library writes its first three instructions
+directly into `half`. One subtraction and two stores take eight bytes.
 
 | Byte offsets from the new header | Contents |
 |---|---|

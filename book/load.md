@@ -30,11 +30,14 @@ printf '%s\n' 'int main(void) { return 42; }' > "$work/answer.c"
 )
 ```
 
-Expect `226` and `exit 42`. **Two programs ran.** First the seed
-ran the compiler, a set of Forth definitions. The compiler exited
-with status zero after writing a 226-byte ELF file, an executable
-Linux can load. Its 8 MiB [arena](arena.md#reserving-space-for-the-compiler)
-stayed in the compiler process. The new program exited with status 42.
+Expect `226` and `exit 42`. The compiler runs silently, so under QEMU
+you may wait a minute for the first line.
+
+**Two programs ran.** First the seed ran the compiler, a set of
+Forth definitions. The compiler wrote a 226-byte ELF file, an
+executable Linux can load, and exited with status zero. Its 8 MiB
+[arena](arena.md#reserving-space-for-the-compiler) stayed in the
+compiler process. The new program exited with status 42.
 
 If you see `cc: line`, the compiler stopped first. Its line number
 counts through the preprocessed input, including inserted files.

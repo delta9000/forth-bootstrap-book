@@ -36,10 +36,10 @@ over the second path. Now `here` points to the start of that path.
 We store this address in the first cell and leave the second cell's
 address for `then,`.
 
-Count bytes from the start of the body, B. For each literal the
-library uses the same 18-byte push we saw in `half`. The seed's
-15-byte version called `dpush`. The library writes those stack
-operations directly into the new word.
+By the time we load `choose.fth`, the library's [own interpreter](#who-reads-the-next-token)
+has taken over from the seed. It compiles plain numbers like `72`
+with the same [18-byte push](library.md#the-bytes-of-half) we saw
+in `half`. Count bytes from the start of the body, B.
 
 | Input | Bytes from B | What runs later |
 |---|---:|---|
@@ -545,9 +545,15 @@ immediate
 
 ## Crossing a file boundary
 
-The seed opened `forth/010-lib.fth`. To reach `choose.fth`, even
-existing calls to `key` must switch files. A new definition would
-leave those calls pointing to the old address. The library uses
+The seed's [`key`](reader.md#stop-at-the-right-byte) fetches `INPUT`
+on every read. Changing the descriptor is enough to switch from
+`forth/010-lib.fth` to `choose.fth`. What if `choose.fth` reads another
+file and still has work to do when that file ends? The original
+`key` would return zero and the interpreter would stop.
+
+The library's `file-key` knows how to resume the previous file.
+How do we get the seed to call it? Defining a new `key` would leave
+the old calls pointing to the original address. The library uses
 `native!` to write a five-byte jump to `file-key` at that address.
 The original body has room, and all callers enter at its first byte.
 

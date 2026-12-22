@@ -136,6 +136,42 @@ code at `0x0805A000 + 11 = 0x0805A00B`.
 Leaving the address on top makes `twice` double that address.
 Compiling a call or a number must also leave the stack as it was.
 
+An address on the stack can stay the same while the bytes there
+change. Each time the loop reads a word, it reuses the
+[token buffer](reader.md#stop-at-the-right-byte).
+
+<details>
+<summary>Try printing the next word</summary>
+
+Run this file with the seed alone. The first line
+[writes five bytes](reader.md#crossing-into-the-kernel). The second
+uses the byte count as the exit status. Which five bytes will you see?
+
+```forth example=seed status=5 output=sysca
+1 token hello 0 0 0 4 syscall6
+0 0 0 0 0 1 syscall6
+```
+
+`token` reads `hello` and leaves `1 TIB 5` on the stack. The loop
+reads `0 0 0 4 syscall6` one word at a time into that same buffer.
+By the time the write runs, the first five bytes spell **`sysca`**.
+
+Try a second file. Can the write finish before the loop reads
+another word?
+
+```forth example=seed status=5 output=hello
+: echo 1 token 0 0 0 4 syscall6 ;
+echo hello
+0 0 0 0 0 1 syscall6
+```
+
+When the seed compiles `echo`, it turns `0 0 0 4` into instructions
+that push those numbers. Once `token` reads `hello`, those instructions
+and the call to `syscall6` run without reading another word. This
+file prints **`hello`**. Both files exit with status 5.
+
+</details>
+
 <details>
 <summary>Source for lookup, immediate execution and compiling calls</summary>
 

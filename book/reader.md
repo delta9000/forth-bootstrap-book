@@ -146,8 +146,9 @@ leaves the buffer address (`TIB`) and the length.
 | Third | `+` | `TIB 1` | end |
 | Fourth | none | `TIB 0` | end |
 
-**Use only the counted bytes, before the next call overwrites them.**
-Zero length signals the end.
+Zero length signals the end. **Use the counted bytes before the next
+call to `token`.** The seed makes that call itself whenever it reads
+the [next word to run](compiler-loop.md#what-the-loop-must-leave-alone).
 
 A lone `\` starts a comment. The reader skips the rest of that
 line. A backslash joined to another character is part of a name.
@@ -234,7 +235,9 @@ C2 04 00                    ; ret 4
 
 </details>
 
-Change `dup` to `DUP`. Predict whether the seed reaches `+`.
+If lookup fails, the seed tries to read the token as a decimal
+number. If that fails too, it stops. Change `dup` to `DUP`. Will
+the seed reach `+`?
 
 ```forth example=seed status=2 output=DUP?\n
 21 DUP + 0 0 0 0 0 1 syscall6

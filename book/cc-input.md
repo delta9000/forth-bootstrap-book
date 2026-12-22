@@ -53,9 +53,14 @@ the decimal loop uses each one.
 ```
 
 Start at zero. Between `begin,` and `while,` we test two conditions.
-Input must remain and the next byte must be a digit. If both hold,
-the loop runs its body and `repeat,` sends us back to the test.
+`cc-eof? 0=` asks whether any input remains. `cc-peek-char digit?`
+asks whether the next byte is a digit.
 
+Both tests run every time. Forth's `and` combines two flags already
+on the stack. At end of input `cc-peek-char` checks the position and
+returns zero without reading past the buffer.
+
+If both flags are true, `while,` lets us into the loop body.
 Multiply the running value by ten and add the digit. `[lit] 10`
 supplies the multiplier. `[char] 0` supplies the character code for
 zero. Subtracting it from the code for `4` gives the number 4.
@@ -67,13 +72,18 @@ zero. Subtracting it from the code for `4` gives the number 4.
 | `;` | Stop and save the value in `tok-num` | 42 | 26 |
 
 `cc-next-char drop` advances past each digit and discards the byte
-we've already used. The semicolon fails `digit?`, so the loop exits
-before it can advance again.
+we've already used. `repeat,` takes us back to the tests. The
+semicolon fails `digit?`, so the loop exits with that byte unread.
 
 ## Keep the right facts
 
-The lexer reuses the same cells for every token. **Read the kind
-first.** It tells us how to interpret the other cells.
+When the test fails, execution resumes just after `repeat,`.
+`tok-num` and `tok-kind` give the addresses of two cells. `tk-num`
+gives the number 2, the code for a numeric token. So `tok-num !`
+stores 42 and `tk-num tok-kind !` records what that 42 means.
+
+The lexer reuses these cells. **Read the kind first.** It tells us
+how to interpret the other cells.
 
 | Spelling | Kind | Value |
 |---|---|---|

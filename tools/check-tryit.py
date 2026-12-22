@@ -102,7 +102,7 @@ def required_cases(cases):
     required = Counter(
         (page + ".md", kind, "status")
         for kind, pages in (
-            ("seed", ["start", "seed", "seed", "reader", "compiler-loop", "compiler-loop", "compiler-loop"]),
+            ("seed", ["start", "seed", "seed", "reader"] + ["compiler-loop"] * 5),
             ("library", ["library", "library", "library", "control", "arena"]),
             ("compiler", ["load", "cc-input", "cc-types", "cc-expressions", "cc-program"]),
         ) for page in pages
