@@ -264,37 +264,30 @@ def collect(root):
 
 README = """forth-bootstrap — offline reading edition
 
-Extract the entire ZIP, then open forth-bootstrap-book/index.html in a
-browser. Keep the asset folders alongside the HTML pages. If your browser restricts local-file
-scripts or search, run this from the extracted forth-bootstrap-book directory:
+Extract the ZIP. Open forth-bootstrap-book/index.html and start with
+“Two ways to get 42”. Use print.html for continuous reading or printing.
+Keep the asset folders beside the pages.
+
+If your browser restricts search in local files, change to the extracted
+forth-bootstrap-book directory and start a local server.
 
     python3 -m http.server 8000 --bind 127.0.0.1
 
-Then open http://127.0.0.1:8000/ . Stop the server with Ctrl-C.
-print.html is the continuous reading/printing edition. Links to external
-references still need a network connection. The source repository, vendored
-tools and runnable lab checkout are not included.
+Open http://127.0.0.1:8000/ and stop the server with Ctrl-C when done.
+External references require a network connection.
 
-Copyright (c) 2026 Ben Sandbrook. Prose is CC BY 4.0; book code listings are
-MIT. See LICENSE, LICENSE-CC-BY-4.0 and LICENSE.html. Bundled font notices
-are in fonts/; other renderer asset notices remain in their original files.
+To run the examples, use the matching Git checkout and follow its README.
+MANIFEST.json identifies the book commit, source pin and any tracked
+changes. It also records SHA-256 hashes of manuscript inputs and package
+files. Packaging checks local assets and modification times. Run ./check.sh
+in the book checkout to check source listings and execute the examples.
+The final chapter describes the separate TinyCC and boot checks.
 
-MANIFEST.json records the book commit, whether the working tree was dirty,
-the indexed forth-bootstrap pin, and SHA-256 hashes of manuscript/build
-inputs and every package payload except the manifest itself. A dirty book
-is a working edition, not a claim that the commit alone reproduces its text.
-The manuscript digest covers the listed paths and their contents; timestamps
-and machine-specific absolute paths are not part of that digest.
+ZIP timestamps are fixed at 1980-01-01 for reproducibility.
 
-Packaging checks required pages, local referenced assets, manuscript and custom
-asset contents, and source/output modification times. The timestamp check catches
-ordinary stale renders; it cannot prove freshness after timestamps have
-been preserved or rewritten. Package hashes identify the HTML actually
-included. Packaging does not rerun source fidelity, link-anchor, numeric,
-checkpoint, toolchain, or QEMU checks. Consult the edition's validation
-record separately; do not infer those results from this archive's presence.
-
-ZIP timestamps are fixed at 1980-01-01 for reproducibility, not build dates.
+Copyright (c) 2026 Ben Sandbrook. Prose is CC BY 4.0. Code listings are MIT.
+See LICENSE, LICENSE-CC-BY-4.0 and LICENSE.html. Font notices are in fonts/.
+Other renderer asset notices remain in their original files.
 """
 
 
