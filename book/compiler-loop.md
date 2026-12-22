@@ -1,37 +1,30 @@
 # When does a word run?
 
-In `21 dup +`, the last two words double a number. Let's give them
-a name. The first line below defines `twice ( n -- 2n )`. The second
-line uses it.
+We give `dup +` a name, `twice ( n -- 2n )`. The first line
+defines the word. The second uses it.
 
 ```forth example=seed status=42
 : twice dup + ;
 21 twice 0 0 0 0 0 1 syscall6
 ```
 
-When the seed reads `dup` on the first line, what can it copy? The
-data stack is empty. The number 21 is still in the file. But `find`
-can already tell us where the code for `dup` lives. What could we
-write down now that will do the copying later?
-
-Write a call to `dup`. Follow it with a call to `+` and a return.
-Writing those instructions is **compiling**. On the second line the
-seed runs the instructions with `21` on the stack. The program exits
-with status 42 and prints nothing.
+When the seed reads `dup`, the data stack is empty. The 21 is
+still in the file. We already know where the code for `dup` lives,
+so we can write a call to it, a call to `+` and a return. Writing
+those instructions is **compiling**. Running them with `21` on the
+stack gives 42. The program exits with that status and prints nothing.
 
 ## Reading a definition
 
-The **outer loop** reads one token, acts on it and repeats. For a
-word such as `dup`, a single cell named `STATE` tells the loop which
-action to take. It's the first cell of the shared page. The word
-`state` gives its address, so `state @` fetches the mode.
+The **outer loop** reads one token, acts on it and repeats.
+`state @` fetches the mode from `STATE`, the first cell on the
+shared page. The mode decides how the loop handles a word like `dup`.
 
 - **0, interpret.** Call the word now.
-- **1, compile.** Write a call at the first free byte in the dictionary.
+- **1, compile.** Write a call for later.
 
-The cell `HERE` holds that first free address. Each time the seed writes
-bytes it advances `HERE` past them. Start at `0x0805A000` and count
-how many bytes each token adds.
+The cell `HERE` points to the first free byte in the dictionary.
+Count how far it moves from its starting address, `0x0805A000`.
 
 | After | Mode | Bytes added | `HERE` offset | Stack |
 |---|---|---|---:|---|
@@ -42,17 +35,19 @@ how many bytes each token adds.
 | `21` | interpret | none | 28 | `21` |
 | `twice` | interpret | none | 28 | `42` |
 
-The colon reads `twice` itself, links the new header to the old one
-and points `LATEST` at the new header. The seed can already look up
-`twice` while compiling its body.
+The colon reads `twice`, links its header to the previous one and
+sets `LATEST` to the new header's address. The name is visible
+inside its own definition.
 
-Why does `;` add only three bytes? If we wrote a call to it like
-any other word, we'd still be compiling when we reached `21`. We
-need `;` to run **now**. Bit 0 in its header's flags byte is set,
-marking it **immediate**. The loop calls an immediate word even in
-compile mode. The semicolon writes `ret 4` and sets `STATE` to zero.
-The colon has that bit clear, so a library word can contain a call
-to `:` and build a header when it runs.
+Why does `;` add only three bytes? Saving a call to it leaves us
+compiling when we reach `21`. We need `;` to run now. Bit 0 of its
+flags byte marks it **immediate**, so the loop calls it even in
+compile mode. It writes `ret 4` and sets `STATE` to zero. The colon
+has that bit clear, so we can compile a call to `:` inside another word.
+
+Try ending the file at `: twice dup +`. The seed exits with status 0
+even though the word lacks a return. To test a definition, call it
+and check the result.
 
 <details>
 <summary>Source for the mode cell and the two defining words</summary>
@@ -124,10 +119,10 @@ E9 9C FD FF FF              ; jmp drop (rel32 = 0x198 - 0x3FC) ; and drop u: the
 
 ## What the loop must leave alone
 
-**When a word starts running, it sees exactly the data stack left by
-the previous operations.** To see why this takes work, follow the
-second line just after `21`. While looking up `twice`, the loop uses
-the data stack too.
+On the second line, `twice` needs 21 on top. The loop uses the same
+stack for lookup, so **it must remove its own results before the call**.
+The six fixed header bytes and five letters of `twice` put its
+code at `0x0805A000 + 11 = 0x0805A00B`.
 
 | Step | Data stack, top at right |
 |---|---|
@@ -138,11 +133,8 @@ the data stack too.
 | Inside `twice` after `dup` | `21 21` |
 | Inside `twice` after `+` | `42` |
 
-With the address still on top, `twice` would double that address.
-Dropping it exposes the waiting 21. Compiling a call or a number must
-also leave the stack as it found it. The library will keep addresses
-on the data stack across several tokens, then use them to fill gaps
-in the code.
+Leaving the address on top makes `twice` double that address.
+Compiling a call or a number must also leave the stack as it was.
 
 <details>
 <summary>Source for lookup, immediate execution and compiling calls</summary>
@@ -208,10 +200,10 @@ EB 61                       ; jmp bye (rel8 = 0x160 - 0xFF)
 
 ### Where the first call lands
 
-A compiled call takes seven bytes. `6A 00` pushes the high half of the
-return cell. `E8` tells the processor to add the following four-byte
-displacement to the address **after** the call. The displacement can
-point backward, as it does for `dup`.
+Of the seven bytes in a compiled call, `6A 00` pushes the zero high
+half of the return cell. `E8` tells the processor to add the next
+four bytes, the **displacement**, to the address **after** the call.
+To reach `dup`, we count backward.
 
 ```text
 start of twice                 0x0805A00B
@@ -221,9 +213,9 @@ target minus address after     -73356 = 0xFFFEE174 in 32 bits
 first seven bytes              6A 00 E8 74 E1 FE FF
 ```
 
-To check the subtraction, add the displacement back to `0x0805A012`,
-keeping the low 32 bits. If the compiler subtracted `0x0805A00B`
-instead, the processor would land seven bytes too far into `dup`.
+Check by adding the displacement to `0x0805A012` and keeping the
+low 32 bits. Measuring from the start of the call sends the
+processor seven bytes too far into `dup`.
 
 <details>
 <summary>Read those seven bytes from the running seed</summary>
@@ -242,21 +234,15 @@ System call 4 writes the next seven bytes to descriptor 1.
 
 ## A name gets the first chance
 
-How does the seed get the number 21? First it looks for a word
-spelled `21`. A failed `find` leaves zero on the stack. The seed uses
-that zero as the starting value for reading decimal digits. For
-each digit it computes `10 × value + digit`, keeping the low 64 bits.
-Reading `2` gives 2, then reading `1` gives 21. A single non-digit
-rules out a number. Unrecognized names such as `-5` and `0x41` are
-fatal.
+Even `21` goes through `find`. A miss leaves zero, the starting
+value for reading decimal digits. For each digit the seed computes
+`10 × value + digit`, keeping the low 64 bits. Reading `2` gives 2,
+then reading `1` gives 21. A non-digit ends the run with an error.
 
-In interpret mode the number stays on the stack. In compile mode the
-seed writes a **literal**, code that will push the value when the
-definition runs. The seed then restores the old stack. This literal
-takes 15 bytes to call `dpush` and load the two halves. The contract
-in `seed/SPEC.md` section 8 allows up to 18. The seven-byte call to a
-dictionary word and the three-byte return are fixed because the
-library emits those sequences too.
+In interpret mode the number stays on the stack. In compile mode
+the seed restores the stack after writing a **literal**, code that
+pushes the number when the definition runs. Its 15 bytes call
+`dpush` and load both halves.
 
 <details>
 <summary>Source for numbers, diagnostics and exit</summary>
@@ -334,8 +320,7 @@ CD 80                       ; int 0x80
 
 </details>
 
-**Try a changed input.** Which line supplies the argument to `twice`
-now? Predict the exit status before you run it.
+Predict the exit status when you add a definition on line two.
 
 ```forth example=seed status=18
 : twice dup + ;
@@ -343,13 +328,9 @@ now? Predict the exit status before you run it.
 21 twice 0 0 0 0 0 1 syscall6
 ```
 
-The second line defines a word named `21`. On the third line the
-dictionary search succeeds, so that word pushes its compiled literal
-`9`. The result is `18`. Move the definition of `21` after `syscall6`
-and the program exits with 42 before it ever reads that definition.
+Line two names a word `21`. On line three the search succeeds.
+That word pushes its compiled literal `9`, so `twice` gives **18**.
 
-At end of input the seed exits with status 0 even if `STATE` still says
-compile. A file ending in `: twice dup +` can therefore appear to
-succeed. The call and the checked result matter. In the
-[library](library.md) the same compiler starts constructing the words
-that will take over its own job.
+The seed can look up a name and call the word in one pass. In the
+[library](library.md) we want to separate those steps. Once we
+have the code address on the data stack, how can we run the word?

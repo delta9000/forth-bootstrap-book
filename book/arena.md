@@ -1,10 +1,9 @@
 # Faster words and bounded storage
 
-What can we change about [`choose`](control.md) and still get `Hi`?
-Load the compiler's first layer before defining `choose`. It gives
-`if,` a new implementation. For the first flag use `$100000000`,
-hexadecimal for 2³². What would you see if the new test checked only
-the low half of the flag?
+Keep [`choose`](control.md) exactly as we wrote it. This time load
+the compiler's first layer before defining it. That gives us a new
+`if,`. Test it with `$100000000`, hexadecimal for 2³². Predict the
+output if the new test checks only the low half of the flag.
 
 ```forth example=library status=0 output=Hi\n
 include forth/020-cc-arena.fth
@@ -13,20 +12,9 @@ $100000000 choose emit 0 choose emit nl emit
 ```
 
 Save this as `choose.fth` and run `./seed-forth forth/010-lib.fth choose.fth`.
-The output is still `Hi` and a newline. Both flags have zero in `eax`,
-so a test of that register alone would give `ii`. Only the high half
-distinguishes the two cases. The new code must preserve the effect
-on **whole cells**.
-
-## Carrying a bit between halves
-
-This file first gives arithmetic words new bodies and redirects old
-calls with `native!`. Try subtracting 1 from the first flag on paper.
-Using hexadecimal high and low halves, we start at `00000001:00000000`.
-The low subtraction produces `ffffffff` and borrows. The instruction
-`sbb` (subtract with borrow) subtracts that extra one from the high
-half, giving `00000000:ffffffff`. The old and new versions of `-`
-agree even when the high half changes.
+Both inputs have zero in `eax`, so a test of that register alone
+would print `ii`. We still get `Hi` and a newline. Only the high
+half distinguishes the two cases.
 
 <details>
 <summary>Source for native arithmetic and redirects</summary>
@@ -132,20 +120,18 @@ variable code-start
 
 ## Keeping a decision alive
 
-The new `if,` writes a test and a jump directly into `choose`. The
-instruction `or eax, edx` sets each bit that appears in either half.
-It also sets the processor's **zero flag** if the result is zero.
-That one bit now tells us whether the entire Forth cell was zero.
+The new `if,` writes a test and a jump directly into `choose`.
+`or eax, edx` keeps every bit set in either half. The processor's
+**zero flag** is now set exactly when the whole Forth cell was zero.
 
-There's a catch. We have to pop the Forth cell before we jump.
-That means reloading `eax` and `edx` from memory and advancing `esi`
-by eight. The loads leave the zero flag alone. An `add` would set
-it according to the sum. If the new stack address is nonzero, which
-path would we take on the second call?
+Before the jump, we must pop that cell. Loading the next cell into
+`eax` and `edx` preserves the zero flag. We still need to advance
+`esi` by eight. An `add` would set the flag according to the sum.
+With a nonzero stack address, what would the second call print?
 
-We'd push 72 again. The jump would see the result of adding eight
-to an address. So `flag-test,` uses `lea esi, [esi+8]`, which computes
-the new address and leaves the zero flag alone.
+We'd get another `H`. To preserve the test, `flag-test,` uses
+`lea esi, [esi+8]`. It computes the new address without changing
+the zero flag.
 
 The jump's four-byte field holds the distance from the **end of that
 field** to the destination. Count bytes from the start of the body.
@@ -159,10 +145,10 @@ field** to the destination. Count bytes from the start of the body.
 | 39–56 | Push 105 |
 | 57–59 | Return |
 
-This body occupies 60 bytes. The earlier one took 69. To check either
-count, replace the line that calls `choose` with `here ' choose - die`.
-Tick supplies the address just past the header. In both versions the
-false path starts at the second literal and both paths return one cell.
+Check the size by replacing the last line with `here ' choose - die`.
+Tick gives the start of the body and `here` its end. Expect status 60.
+Remove the `include` line and the same definition takes 69 bytes.
+In both versions a zero input takes us to the second literal.
 
 <details>
 <summary>Source for direct jumps and relative fixups</summary>
@@ -210,11 +196,11 @@ false path starts at the second literal and both paths return one cell.
 
 ## Which definition is in use?
 
-An immediate `dup` checks the mode. During compilation it writes the
-instructions for a copy into the current definition. This is called
-**inlining**. Callers compiled earlier still contain their calls. During
-interpretation it runs the old `dup` through an xt saved before the
-new definition became visible.
+The same `include` changes how we compile `: twice dup + ;`. A new immediate
+`dup` writes the instructions for a copy straight into the definition.
+This is **inlining**. Earlier definitions keep their calls to the old
+`dup`. In interpret mode the new `dup` runs the old one using an xt
+saved before the new name became visible.
 
 <details>
 <summary>Source for inlining and the two stacks</summary>
@@ -307,12 +293,6 @@ new definition became visible.
 ```
 
 </details>
-
-The library's `over` copies the second item to the top of the stack.
-When this file is ready to redirect that word, tick would already
-find an immediate `over`. The stored `seed-over` still points to the
-library's original body. That is the address earlier calls reach and
-the one `native!` must patch.
 
 <details>
 <summary>Source for logic, comparisons, the saved over and new defining words</summary>
@@ -426,26 +406,15 @@ seed-over code: over  here code-start !
 
 </details>
 
-Now suppose we look up `dup`. We need the newest definition **and**
-its header in `LAST_FOUND`. Otherwise the interpreter could see the
-old definition's flags and miss the instruction to run `dup` immediately.
+Looking up `dup` must give us the newest exact match **and** leave
+its [header](reader.md#follow-the-links) in `LAST_FOUND`. Otherwise
+the interpreter could read the old flags and miss the immediate bit.
 
-The replacement for `find`, called `fh-find`, speeds up lookup with
-a **hash table**. A calculation on the name's bytes picks a short list
-of entries called a bucket. Different names can pick the same bucket,
-so lookup still checks the length and every byte. To keep the newest
-match first, `fh-index` visits new headers oldest first and inserts
-each at the front.
-
-There are two kinds of link here. A hash node has an eight-byte cell
-for the next node. A [dictionary header](reader.md#follow-the-links)
-uses a four-byte pointer. To follow that pointer, `fh-index` uses
-`ptr@`. It reads eight bytes where all eight are accessible and masks
-off the upper four, leaving a zero-extended address.
-
-The table assumes a successful allocation and enough room for all its
-entries. Its 2 MiB include the bucket array. `fh-insert` advances by
-16 bytes per entry without checking the end.
+The new lookup word, `fh-find`, groups names into lists. A calculation
+on the name's bytes picks the list to search. Different names can
+share a list, so we still check the length and every byte. To keep
+the newest match first, `fh-index` visits new headers oldest first
+and puts each at the front.
 
 <details>
 <summary>Source for dictionary lookup by name</summary>
@@ -504,16 +473,11 @@ dup fh-buckets !  32768 + fh-pool !
 
 ## Reserving space for the compiler
 
-The **lexer** reads C source as tokens. The **parser** uses those tokens
-to recognize expressions and statements. To look ahead and then return
-to the same token, the parser can save and restore eight cells of lexer
-state together. One holds the line number `cc-die` prints on standard
-error.
-
-Eight cells will do for that job every time. How much room should we
-reserve for a list of jumps to patch? That depends on the program.
-For data of variable size the compiler reserves one region called an
-**arena** and moves a pointer through it as requests arrive.
+The name index assumes its entries fit in 2 MiB. It never checks
+the end. When we compile C, we also need room for lists of jumps to
+patch. Their length depends on the program. For these lists we use
+an **arena**, a region of memory with a pointer to the next free
+byte and a limit we check on each request.
 
 <details>
 <summary>Source for lexer state and capacity checks</summary>
@@ -580,16 +544,16 @@ create cc-die-end    nl c,                            \ "\n"         1 byte
 
 </details>
 
-Take the arena's start as byte offset zero. Suppose the first request
-is for 12 bytes. The word `cc-alloc` rounds small, nonnegative sizes
-up to a multiple of eight with `7 + 8 / 8 *`. Adding 7 gives 19,
-unsigned division by 8 gives 2 and multiplication by 8 gives 16.
+Try allocating 12 bytes in a fresh arena. For small, nonnegative
+sizes, `cc-alloc` rounds up to a multiple of eight with `7 + 8 / 8 *`.
+Adding 7 gives 19, unsigned division by 8 gives 2 and multiplication
+by 8 gives 16.
 
-`cc-alloc` checks the **proposed** total against the capacity before
-moving the pointer. If 16 fits, it returns the address at offset zero
-and leaves the pointer at offset 16. The size is a multiple of eight.
-The address needn't be. If the first block starts two bytes past a
-cell boundary, so does the next.
+`cc-alloc` checks the **proposed** total before moving the pointer.
+If 16 fits, we get the address at offset zero and the next block
+starts at offset 16. Only the size must be a multiple of eight.
+If the first block starts two bytes past a cell boundary, so does
+the next.
 
 <details>
 <summary>Source for the arena and allocation</summary>
@@ -641,18 +605,19 @@ cc-arena-cap cc-arena-limit !
 ## Check the last allocation
 
 Imagine a fresh arena with a capacity of 24 bytes. Request 9 bytes,
-then 8, then 1. Which requests succeed? Where does each block start?
-What changes if the first request is 8?
+then 8, then 1. Mark the start of each block that fits. Try again
+with 8 bytes for the first request.
 
 <details>
 <summary>Compare the proposed totals with the limit</summary>
 
 With 9 first, the rounded sizes are 16, 8 and 8. The first two blocks
-start at offsets 0 and 16. The second brings the total to exactly 24,
-which is allowed. The third would bring it to 32, so `cc-die` exits
-with code 10. With 8 first, all three fit at offsets 0, 8 and 16.
-The example uses a small limit to show the boundary. The actual initial
-arena has 32,768 bytes, and `cc-arena-map` can replace it with a larger
-region obtained from `brk-alloc`.
+start at offsets 0 and 16. Exactly 24 bytes fit. The third request
+would bring the total to 32, so `cc-die` exits with code 10. With 8
+first, all three fit at offsets 0, 8 and 16.
 
 </details>
+
+Our `choose.fth` job loaded one layer and used it to write a word.
+In [Run the compiler](load.md), the job `tests/cc/job.fth` loads
+all the layers, reads a C file and writes an executable.

@@ -1,8 +1,7 @@
 # A cell on a 32-bit machine
 
-How many times do you need to type `21` to add it to itself? In
-`21 dup +`, once. The word `dup` copies the top value on the data
-stack. Start with an empty stack and put the newest value on the right.
+We can replace the second `21` in `21 21 +` with `dup`, a word that
+copies the top of the data stack. Start empty, with the top at the right.
 
 | After | Data stack | What changed |
 |---|---|---|
@@ -10,31 +9,28 @@ stack. Start with an empty stack and put the newest value on the right.
 | `dup` | `21 21` | Keep two copies |
 | `+` | `42` | Replace both by their sum |
 
-Read the **stack effect** `dup ( a -- a a )` as “take one value and
-leave two copies.” The inputs go before `--`, the outputs after it.
-Values farther down stay put. The parentheses are notes for us.
-Leave them out of a seed program.
+Read the **stack effect** `dup ( a -- a a )` as “take one value
+and leave two copies.” Inputs go before `--` and outputs after it.
+Values farther down stay put. Leave these notes out of seed programs.
 
-Trace `21 9 swap drop`. The word `swap ( a b -- b a )` exchanges the
-top two values, giving `9 21`. Then `drop ( a -- )` removes the top
-value, leaving `9`. Without `swap`, we'd drop the 9 and keep the 21.
+Try `21 9 swap drop` on paper. The word `swap ( a b -- b a )`
+exchanges the top two values, giving `9 21`. Then `drop ( a -- )`
+removes the 21, leaving `9`.
 
 ## One value in two places
 
-Each stack item is a **cell** of eight bytes, or 64 bits. The general-purpose
-registers, where the processor does its work, hold four bytes each on
-i386. How can `dup` copy the whole cell?
+Each stack item is a **cell** of eight bytes, or 64 bits. The seed
+keeps the top cell in two 32-bit registers inside the i386 processor.
+We write the pair as `edx:eax`, high half first.
 
-**Every word that leaves a value on top must supply both halves.**
-The low 32 bits are in `eax`, the high 32 in `edx`. The pair is written
-`edx:eax`. The register `esi` holds the **address** of the next cell
-down, if there is one. An address is the number of a byte in memory.
-Square brackets mean “look in memory here.” So `[esi]` holds that
-cell's low half and `[esi+4]` its high half. Each half is
-**little-endian**, with its least significant byte first.
+The next cell down lives in memory. The register `esi` holds its
+**address**, the number of its first byte. Brackets mean “look in
+memory here.” The low half sits at `[esi]`, the high half at
+`[esi+4]`. The bytes run from least to most significant, an order
+called **little-endian**.
 
-Let `S` stand for the value of `esi` just after reading `21`.
-Here is the same calculation one level down. The halves are decimal.
+Trace `21 dup +` again. The halves are decimal and `S` stands for
+`esi` just after the seed reads `21`.
 
 | After | `edx:eax` | `esi` | Second cell, low then high |
 |---|---|---|---|
@@ -42,11 +38,11 @@ Here is the same calculation one level down. The halves are decimal.
 | `dup` | `0:21` | `S − 8` | `21 0` |
 | `+` | `0:42` | `S` | none |
 
-The helper `dpush` in `seed/000-seed.hex0` copies the top of the stack
-(`TOS`). Each pair of hexadecimal digits on the left is one byte.
-Hexadecimal is base 16, with `A` through `F` standing for 10 through
-15. The comment on the right gives the instruction. Read
-`mov destination, source` as a copy into the destination.
+**A copy needs both halves.** Here is the helper `dpush` that
+`dup` calls in `seed/000-seed.hex0`. Each pair of hexadecimal digits
+on the left is one byte. In base 16, `A` through `F` stand for 10
+through 15. On the right, `TOS` means top of stack and
+`mov destination, source` copies into the destination.
 
 ```hex0 chunk=seed-dpush
 ;; ----- dpush @ 0x165  push TOS onto the data stack in memory
@@ -59,18 +55,14 @@ C3                          ; ret
 
 ```
 
-Subtracting eight reserves space. The two stores copy both halves
-and leave `edx:eax` intact. To push a new number, the seed can make
-the same copy and then replace `edx:eax` with the number. When the
-stack starts empty, that first save writes meaningless register
-contents. Those bytes never count as a Forth value. The seed doesn't
-check whether a word has enough inputs or the stack has room to grow.
+Subtracting eight from `esi` makes room. Two stores save the cell
+and leave `edx:eax` intact. To push a new number, the seed makes
+the same copy and then loads the number into `edx:eax`. On an empty
+stack the saved bytes have no meaning. The seed never checks stack
+bounds.
 
 <details>
 <summary>Source for the dictionary entries from dup through swap</summary>
-
-Each entry starts with a header containing its name. Look for the
-stack effects of `dup`, `drop` and `swap`.
 
 ```hex0 chunk=seed-stack
 ;; ===== The dictionary =====
@@ -140,44 +132,26 @@ C2 04 00                    ; ret 4
 
 ### A test that a half-width copy would fail
 
-In `21 dup +` all the high halves were zero. Try a value that makes the
-low half wrap from its maximum back to zero. The word `/` divides the
-second number from the top by the top one, dropping any remainder.
-Predict the exit status of this whole file. The last six numbers and
-`syscall6` ask the kernel to use the result as the status.
+In `21 dup +` every high half is zero. Try doubling 2³² and predict
+the exit status. The word `/` divides the second value by the top
+one, treating both as unsigned and dropping the remainder.
 
 ```forth example=seed status=3
 4294967295 1 + dup + 4294967296 + 4294967296 /
 0 0 0 0 0 1 syscall6
 ```
 
-Call `4294967296` (2³²) `B`. The first addition gives `B`, or
-`1:0` in the two registers. The low half wraps and carries one into
-the high half. Now `dup +` gives `2 × B`, the next addition gives
-`3 × B` and unsigned division by `B` gives **exit status 3**. If
-`dup` had saved a zero in place of the high half, the copy would
-have been worth zero. The status would be 2.
+Call `4294967296` (2³²) `B`. Adding one to `B − 1` carries into
+the high half, giving `1:0`. Now `dup +` gives `2 × B`. Adding
+another `B` and dividing by `B` gives **exit status 3**. Losing
+the high half of the copy makes it worth zero and gives status 2.
 
 <details>
 <summary>Source for arithmetic and bit operations</summary>
 
-Addition and multiplication keep the low 64 bits. Division drops the
-remainder and requires a nonzero divisor. For a divisor at least
-`4294967296`, the dividend's high half is smaller than the divisor.
-The loop starts with that half as the remainder and brings in the bits
-of the low half, most significant first. Doubling a remainder and
-adding one bit gives less than twice the divisor, so one subtraction at
-most restores the bound. That decision supplies one quotient bit per step.
-
-Could the shift lose a bit? After the first step the seed has read
-33 bits of the dividend. After the last it has read 64. The running
-remainder never exceeds the part read so far, even just before the
-subtraction. Both halves together have enough room.
-
-`0=` considers both halves. It produces a cell of all ones for zero
-and a cell of all zeros for any other input. `nand` works a bit at a
-time, returning a zero bit wherever both input bits are one and a one
-bit everywhere else.
+Addition and multiplication keep the low 64 bits. Division requires
+a nonzero divisor. The test above takes the `.wide` path in `slash`,
+which computes one quotient bit per step.
 
 ```hex0 chunk=seed-arithmetic
 ;; --- + @ 0x20F --- header
@@ -297,31 +271,29 @@ C2 04 00                    ; ret 4
 
 ## A return address has a high half too
 
-The processor has a separate stack at `esp`. A `call` saves the address
-of the next instruction there, so `ret` can resume the caller.
-An i386 address takes four bytes. The library will move return
-addresses between the two stacks as ordinary cells. To make that work,
-a caller pushes four zero bytes before calling a dictionary word. The
-call puts its four-byte return address below them in memory. Together
-they form a cell. The word returns via `ret 4`, which takes the address and
-discards **four more bytes**. Private helpers like `dpush` can pair a
-plain `call` with a plain `ret`.
+The processor has a separate **return stack** at `esp`. A `call`
+saves the address of the next instruction there. A `ret` takes it
+back to resume the caller. Helpers like `dpush` use this pair.
+
+Forth needs to move return addresses between stacks as whole cells.
+Before calling a word, the caller pushes four zero bytes. The
+`call` puts the four-byte return address below them in memory,
+completing the cell. The word returns with `ret 4`, which takes
+the address and discards **four more bytes**.
 
 The word `>r` moves a cell from the data stack to the return stack.
-Its partner `r>` moves one back. Suppose a word calls `>r` with 21 on
-the data stack. How does `>r` get back past the 21? Let `A` be the
-word's own return address and `B` the address just after the call to
-`>r`.
+To save 21, it must put the 21 **under its own return address**.
+Call that address `B` and the caller's return address `A`.
 
 | Moment | Return stack, top at right |
 |---|---|
 | Upon entering `>r` | `A B` |
 | After setting `B` aside in registers | `A` |
 | After moving 21 and putting `B` back | `A 21 B` |
-| Back in the definition | `A 21` |
+| Back in the caller | `A 21` |
 
-The caller must remove the saved 21 with `r>` before its ordinary
-return. Otherwise `ret 4` would try to run code at address 21.
+The caller uses `r>` to move 21 back before returning. Otherwise
+`ret 4` tries to run code at address 21.
 
 <details>
 <summary>Source for the return stack and fetching cells and bytes</summary>
@@ -385,20 +357,20 @@ C2 04 00                    ; ret 4
 
 ## Where the stacks come from
 
-The kernel loads the seed at address `0x08048000` (the prefix `0x`
-means hexadecimal). Add a byte's offset from the start of the file
-to this address to find the same byte in memory. The file's 1,020
-bytes include 84 for two ELF headers that tell the kernel how to
-load it, 183 for the names and other dictionary information, and
-753 for instructions.
+The kernel loads the seed at `0x08048000` (`0x` means hexadecimal).
+Add a byte's offset from the start of the file to get its address.
+The seed's 1,020 bytes include 84 for the executable headers, 183
+for the dictionary headers and 753 for instructions.
+
+The kernel supplies `esp`. The seed sets `esi` to `0x08059000` with
+64 KiB below it for the data stack.
 
 <details>
 <summary>Finding the first instruction in the file and program headers</summary>
 
-The seed uses the 32-bit Executable and Linkable Format (ELF32).
-Entry bytes `5B 80 04 08` encode `0x0804805B`, so execution starts at
-offset `0x5B`, or 91. The first 84 bytes are headers, followed by
-seven bytes that handle a missing file.
+The two ELF32 headers occupy 84 bytes. The entry address
+`5B 80 04 08` reads as `0x0804805B`, so execution starts at offset
+`0x5B`, or 91.
 
 ```hex0 chunk=seed-elf
 ;; ===== ELF32 header (52 bytes) =====
@@ -443,23 +415,15 @@ FC 03 00 00                 ; p_filesz = 1020 (the whole file)
 
 </details>
 
-The kernel supplies `esp`. The seed starts `esi` at `0x08059000`,
-with 64 KiB below it for the data stack. The page starting at that
-address holds shared variables. The **dictionary**, where names and
-code go, can grow upward from the next page at `0x0805A000`. The new
-code must be writable while the seed builds it and executable when a
-word runs.
+The page at `0x08059000` holds shared variables. The **dictionary**
+holds names and code. The seed adds new words starting at the next
+page, `0x0805A000`. It needs to write the code there and then run it.
 
 <details>
 <summary>Reserving memory on builder-hex0 and opening the input file</summary>
 
-Linux maps the full 32 MiB segment. The builder-hex0 kernel copies
-only the file's 1,020 bytes into zeroed memory. Its **break**, the
-address up to which it saves a process's memory, begins inside the
-space reserved for definitions. Growing the break clears the added
-region. Doing that late could erase live words. The seed queries
-the break and raises it if necessary before creating any definitions.
-On builder-hex0 a request to shrink the break would never return.
+On builder-hex0, growing the process's memory clears the new region.
+The seed reserves space before writing any definitions there.
 
 ```hex0 chunk=seed-entry
 ;; ----- no_file @ 0x54  exit with status 1: no FILE argument, or FILE does not open
@@ -516,9 +480,8 @@ C7 05 08 90 05 08 C4 83 04 08 ; mov dword [LATEST], 0x080483C4 (: header) ; the 
 <details>
 <summary>How to reconstruct seed/000-seed.hex0 in file order</summary>
 
-These names give the order of the source blocks across the three seed
-chapters. The book's tangler replaces each name with the corresponding
-block, including comments and blank lines. The source preamble follows.
+The book's tangler replaces each name with its source block,
+including comments and blank lines.
 
 ```hex0 file=seed/000-seed.hex0
 <<seed-preamble>>
@@ -631,17 +594,16 @@ block, including comments and blank lines. The source preamble follows.
 
 ## Keep a value in memory
 
-The word `state` gives us the address of the shared page. The seed
-leaves room for experiments starting 400 bytes into that page
-(`seed/SPEC.md` section 3.3). Use `state 400 +` to get a free address.
-Call it `A` on paper.
+The word `state` gives us the address of the shared page. We can
+store 21 at `state 400 +`, an address the seed leaves free for
+tests (`seed/SPEC.md` section 3.3). Call it `A`.
 
 | Word | Stack effect | What happens in memory |
 |---|---|---|
 | `!` (store) | `( value addr -- )` | Write all eight bytes at the address |
 | `@` (fetch) | `( addr -- value )` | Read all eight bytes there |
 
-What remains on the data stack after the first line?
+Predict the stack after the first line.
 
 ```forth example=seed status=42
 21 state 400 + !
@@ -649,11 +611,13 @@ state 400 + @ dup +
 0 0 0 0 0 1 syscall6
 ```
 
-The first line builds `21 A`. The store consumes both, leaving an
-empty stack. The second line computes `A` again. The fetch replaces
-the address with `21`, so `dup +` gives 42 and the file exits with
-that status. The order before `!` matters. The **address goes on top**.
+Before `!` the stack holds `21 A`, **address on top**. The store
+takes both, leaving the stack empty. The second line computes `A`
+again. The fetch replaces it with `21`, so `dup +` gives 42 and
+the file exits with that status.
 
-For a single byte, `c!` stores only the low byte and `c@` reads one
-byte into a cell, filling the rest with zeros. Next we'll see how
-the seed turns [the bytes of a name](reader.md) into a code address.
+For one byte, `c!` stores the low byte and `c@` reads a byte,
+filling the rest of the cell with zeros.
+
+We can now trace the copy that `dup` makes. How does the seed get
+from [the three bytes of its name](reader.md) to the code that runs?

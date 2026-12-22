@@ -1,18 +1,14 @@
 # Writing a word into the dictionary
 
-Can we give `21` a name and use it with [`twice`](compiler-loop.md)?
-In the library, `21 constant half` defines a word called `half` that
-pushes 21. So `half twice die` should exit with
-status 42. The word `die` supplies the five zeros and the call number
-for `syscall6`.
+The library splits lookup and execution between two words. Tick
+(`'`) looks up the next name and leaves its code address, the
+[execution token](reader.md#follow-the-links) (xt), on the stack.
+`execute` takes that address and runs the word.
 
-Let's separate looking up `half` from running it. The word `'` (tick)
-reads the next name and looks it up. On success it leaves the code
-address, or **execution token** (xt). The word `execute` takes that
-address off the stack and runs the word there.
-
-Save this job as `half.fth` and run `./seed-forth forth/010-lib.fth half.fth`.
-The library reads the job after its own definitions are in place.
+Try this with [`twice`](compiler-loop.md). The line `21 constant half`
+defines a word that pushes 21. On the last line, `' half` gives us
+its address. At the end, `die` supplies the five zeros and the exit
+call number for `syscall6`.
 
 ```forth example=library status=42
 : twice dup + ;
@@ -20,23 +16,22 @@ The library reads the job after its own definitions are in place.
 ' half execute twice die
 ```
 
-Expect silence and exit status 42.
+Save this job as `half.fth` and run `./seed-forth forth/010-lib.fth half.fth`.
+The seed loads the library, which reads the job. Expect silence and
+exit status 42.
 
 ## Where should execute return?
 
-How could we write `execute` with the words we already have?
-Suppose we left its body empty. The semicolon would still compile
-`ret 4`. Call the interpreter's return address R. With R on top of
-the return stack, we'd go straight back to the interpreter. We'd
-leave the address of `half` on the data stack for `twice` to double.
+Call the interpreter's return address R. Suppose we left the body
+of `execute` empty. Its `ret 4` would take us straight back to R,
+leaving `twice` to double an address.
 
-Work backward from the two returns we want. The first must start
-`half`. The second, at the end of `half`, must get us back to R.
-If we replace R with the xt of `half`, where will the second return go?
+Work backward from two returns. The first must start `half`. The
+second must return from `half` to R. Replacing R with the xt would
+lose our way back. We need **R underneath the xt**.
 
-It would use whatever lay below R. We have to **keep R underneath
-the xt**. Draw the two stacks just before the first return. Which
-one word could fill the gap in `: execute ___ ;`?
+Draw both stacks just before the first return. Fill the gap in
+`: execute ___ ;` with one word.
 
 <details>
 <summary>Hint about the two stacks</summary>
@@ -48,9 +43,8 @@ This time the cell we save is an address.
 
 </details>
 
-The whole definition is `: execute >r ;`. The trick is to give a
-return instruction the address where we want to **start**. Here are
-both stacks after each step, omitting older cells.
+In `: execute >r ;`, `>r` moves the xt to the return stack. Read
+each stack with the top at the right. Older cells are omitted.
 
 | After | Data stack | Return stack |
 |---|---|---|
@@ -59,34 +53,30 @@ both stacks after each step, omitting older cells.
 | `ret 4` transfers control to `half` | empty | R |
 | `half` pushes its value and returns | 21 | empty |
 
-Each address occupies a full eight-byte cell. Tick returns zero for an
-absent name, and `execute` has no guard against jumping there.
+Each address takes a whole cell. Tick returns zero for a missing
+name, and `execute` would jump there.
 
-Try moving the lookup one word along. Replace the last line with
-`half ' twice execute die`. What's on each stack as `twice` starts?
+Replace the last line with `half ' twice execute die`. What's on
+each stack as `twice` starts?
 
 <details>
 <summary>Trace the two addresses</summary>
 
-At entry to `execute` the data stack holds 21 and the xt of `twice`.
-Only the xt moves to the return stack above R. The first return uses
-that xt, so `twice` starts with 21 on the data stack and R on the
-return stack. It doubles 21 and returns to R. The status is still 42.
+Only the xt of `twice` moves above R. The first return uses that
+xt, so `twice` starts with 21 on the data stack and R on the return
+stack. It doubles 21 and returns to R. The status is still 42.
 
 </details>
 
 ## Where the next byte goes
 
-Back on the second line, how does `constant` write the code for `half`?
-It needs a way to append bytes to the dictionary.
-The library defines `here-addr` as `state 16 +`, the address of the
-cell named `HERE`. The word `here` fetches that cell with `@` to find
-the first free byte.
+To build `half` we need two addresses. The word `here-addr` gives us
+the address of the cell `HERE`. The word `here` fetches its contents,
+the address of the first free byte.
 
-If `here` returns A, follow `184 c,` through the definition
-`: c, here c! here 1 + here-addr ! ;`. The first store, `c!`, writes
-one byte at A, hexadecimal `B8`. The second store, `!`, writes A+1
-into the whole cell at `here-addr`. The next byte will go beside `B8`.
+Suppose `here` gives A. Trace `184 c,` through
+`: c, here c! here 1 + here-addr ! ;`. The byte store `c!` writes
+hexadecimal `B8` at A. The cell store `!` writes A+1 into `HERE`.
 
 <details>
 <summary>Source for the cursor and the two writers</summary>
@@ -185,26 +175,11 @@ into the whole cell at `here-addr`. The next byte will go beside `B8`.
 
 </details>
 
-## Writing a number in four bytes
-
-To load 21 into `eax`, we need four bytes after `B8`. The word `,4`
-writes the low four bytes of a cell, low byte first. It starts with
-`dup c,`, which writes hexadecimal `15` and keeps 21 on the stack.
-Dividing by 256 discards the byte just written. Here the quotient is
-zero, so the remaining three bytes are `00 00 00`.
-
-<details>
-<summary>How far can we trust the library's comparisons?</summary>
-
-The word `-` takes `a b` and leaves `a − b`. To test whether a result
-is negative, `0<` divides the cell by 2⁶³ using unsigned division. That
-leaves either 0 or 1, the sign bit. The word `<` combines the two steps
-to test whether `a` is less than `b`. This works when the difference
-fits in a signed 64-bit cell. The largest signed value minus negative
-one gives 2⁶³, which wraps to a cell with the sign bit set. This `<`
-would report true.
-
-</details>
+To load 21 into `eax`, we need four bytes after `B8`. The word
+`,4` writes them low byte first. Its opening `dup c,` writes
+hexadecimal `15` and keeps 21 on the stack. Dividing by 256 discards
+the byte just written. The quotient is zero, so the remaining bytes
+are `00 00 00`.
 
 <details>
 <summary>Source for system calls, comparisons and the four-byte writer</summary>
@@ -312,11 +287,9 @@ would report true.
 ## The bytes of half
 
 In `: constant : push-body, 0 state ! ;` the inner colon compiles as a
-call. When `constant` runs, that call consumes the name `half`, builds
-its header and enters compile mode. `push-body,` takes the waiting 21.
-It calls `push-imm64,` to write the 18 bytes that push 21, then
-`ret,` to write a return. Finally `0 state !` restores interpretation
-so the next token can run.
+call. When `constant` runs, that call reads `half`, builds its header
+and enters compile mode. `push-body,` takes the waiting 21 and writes
+an 18-byte push followed by a return. `0 state !` restores interpretation.
 
 | Byte offsets from the new header | Contents |
 |---|---|
@@ -413,9 +386,8 @@ so the next token can run.
 
 ## Check the size
 
-Run each of these jobs separately with the library. The word `-`
-subtracts the top value from the one below it. Predict the two exit
-statuses. Which bytes move when you change the name?
+The word `-` subtracts the top value from the one below it. Predict
+how the longer name changes the size, then run each job separately.
 
 ```forth example=library status=31
 here 21 constant half here swap - die
@@ -428,10 +400,12 @@ here 21 constant answer here swap - die
 <details>
 <summary>Hint and answer</summary>
 
-The two reads of `here` bracket the definition. Subtraction after `swap`
-gives the second address minus the first. The result is 31 for `half`
-and 33 for `answer`. The extra name bytes shift the start of the code.
-Its length stays 21 bytes. A later compiler can change that length
-while keeping the word's effect on the stack.
+The two reads of `here` bracket the definition. After `swap`,
+subtraction gives the second address minus the first. The status
+is 31 for `half` and 33 for `answer`. The extra name bytes shift
+the start of the code. Its length stays 21 bytes.
 
 </details>
+
+We used a return to start another word. We can also use one to
+[skip part of a definition](control.md).

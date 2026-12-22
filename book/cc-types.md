@@ -1,72 +1,55 @@
-# Types and names
+# The two types in a return
 
-How many bytes does `42` take? Its spelling in the source takes two.
-The Forth cell holding its value takes eight. To decide how much space
-a C object needs, ask about its **type**.
+In `int main(void) { return 42; }` the compiler makes two decisions.
+It reads the return type of `main` from the declaration. It infers
+the type of `42` from the literal itself. Here both types are `int`.
+Change the literal to `42LL` and the answers diverge.
 
 ## Count bytes on the target
 
-This compiler uses ILP32. An `int`, a `long` and a pointer each occupy
-four bytes in a C object. A `long long` occupies eight.
+This compiler uses the i386 ILP32 model. An `int`, a `long` and a
+pointer each occupy four bytes. A `long long` occupies eight.
 
-There are two questions in `int main(void) { return 42; }`.
-What is the type of the expression `42`? What type did `main` promise
-to return? Here both answers are `int`. Replace `42` with `42LL` and
-only the first answer changes. The compiler must remember both so it
-can convert the result on the way out.
+`cc-integer-literal-type` checks the spelling and value. With no
+suffix, 42 fits a signed 32-bit `int`. The suffix `LL` selects
+`long long` even for a small value.
 
-Think back to the spelling the lexer saved. `cc-integer-literal-type`
-sees no suffix on `42`, and 42 fits in a signed 32-bit integer.
-That selects `ty-int`. The parser saves the result in
-`cc-last-expr-type`. The declared return type lives separately in
-`cc-native-return-type`.
+| Statement inside `int main(void)` | Type of the expression | Declared return type |
+|---|---|---|
+| `return 42;` | `int` | `int` |
+| `return 42LL;` | `long long` | `int` |
+
+The parser saves the expression type in `cc-last-expr-type`. The
+return statement uses `cc-native-return-type` to convert the result
+to the type the caller expects.
 
 ## Fit a type in one cell
 
-How could we distinguish `int`, `int *` and `int **` using the
-same base code for all three? Reserve part of the cell for the number
-of stars. In this compiler `ty-int` is 2 and the number of pointer
-levels goes on top of the stack.
+The compiler represents a type by a number. `ty-make` takes the
+base type and the number of pointer levels, with the count on top.
 
 ```forth excerpt=cc/060-cc-types.fth lines=53-54
 : ty-make
   swap [lit] 65536 *  swap +  ;               \ (base << 16) | ptr-depth
 ```
 
-For `int *` start with `2 1`. After `swap` the stack is `1 2`.
-Multiplying the 2 by 65,536 moves it sixteen bits to the left. The
-last `swap +` adds 1, giving `0x00020001`. With no stars the code for
-`int` is `0x00020000`. Both codes describe four-byte objects here.
-
-Predict the code for `int **`. If we made its base type `long long`
-instead, would the pointer need more space?
-
-<details>
-<summary>Check the two decisions</summary>
-
-The two stars give `0x00020002`. The low byte is nonzero, so
-`ty-size` returns four before it has to examine the base type. The
-object at the far end of two dereferences can grow to eight bytes
-while each pointer stays four.
-
-</details>
-
-A struct also needs a **descriptor**, a record of its layout. The
-descriptor's address stays fixed in the arena. Its table of fields
-can grow and move. After an append, look up a field again through
-`cc-sd-field-rec` to get its current address.
+The base code `ty-int` is 2. For a plain `int` we start with `2 0`.
+`swap` gives `0 2`. Multiplication by 65,536 moves the 2 left by
+sixteen bits. Finally `swap +` adds zero, giving `0x00020000`.
+For `int *`, start with `2 1` and get `0x00020001`.
 
 ## Find the visible declaration
 
-A name like `main` reaches the lexer as a slice of source text. To
-remember that it names a function returning `int`, the compiler assigns
-it a symbol ID. The same ID indexes the name, kind, type and value in
-separate arrays. For a defined function that value is its address in
-the future program.
+When the compiler reads the definition of `main`, it records the
+name and type in a **symbol table**. As in the Forth dictionary,
+lookup starts with the most recent visible declaration.
+`cc-sym-find` checks names in that order, comparing both length
+and bytes.
 
-A hash selects a short list of candidates. `cc-sym-find` checks the
-length and bytes of each live candidate, newest first. This order matters
-when two declarations have exactly the same name.
+<details>
+<summary>Try two declarations of the same name</summary>
+
+Which `x` does each `return` read? Which one runs?
 
 ```c example=compiler status=7
 int main(void) {
@@ -76,22 +59,17 @@ int main(void) {
 }
 ```
 
-Which `x` does each `return` read? Separate what the compiler sees
-from the branch the program takes.
-
-<details>
-<summary>Trace the two scopes</summary>
-
-At `if (x)` the outer `x` is visible. Entering the block saves the symbol
-count. The next declaration adds a newer `x`, so the first `return` reads
-the inner one. At `}`, `cc-scope-pop` unlinks the new entry, exposing the
-outer `x` for the last `return`. The compiler emits both returns. At run
-time 42 is nonzero, so the first one runs and the status is 7.
+At `if (x)` the outer `x` is visible. The block adds a newer `x`,
+so the first `return` reads the inner one. At `}`, `cc-scope-pop`
+removes that entry and the last `return` sees the outer one again.
+The compiler emits both returns. At run time 42 is nonzero, so
+the first one runs and the status is 7.
 
 </details>
 
-The parser now has a type for `42`. The next question is how to
-[put that value into the executable](cc-output.md#carry-a-value-in-two-registers).
+For our original `42` we now have two numbers. The type code is
+`0x00020000`. The value is 42. The [expression parser](cc-expressions.md)
+must keep the first and generate instructions for the second.
 
 ## Source for types and symbols
 

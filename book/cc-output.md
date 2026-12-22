@@ -1,62 +1,15 @@
-# Writing an i386 executable
+# Six bytes to load 42
 
-The compiler builds one executable in memory, including the headers the
-kernel will read. To check its work, follow two numbers in the original
-`return 42;` program. Where does execution start? Where does the call to
-`main` land?
-
-## Move between file offsets and addresses
-
-`cc-out-pos` counts bytes already emitted into `cc-out-buf`. In this
-single loadable segment the byte at file offset `p` will appear at
-address `0x08048000 + p`. That address belongs to the future program.
-The Forth process edits the byte at `cc-out-buf + p`.
-
-The ELF header occupies 52 bytes and the program header another 32. That
-puts the first instruction at offset 84 (`0x54`) and the entry address
-at `0x08048054`. This instruction begins a small routine that will call
-`main`.
-
-## Finish a call after writing it
-
-The compiler emits the call before it knows the function's address.
-A **fixup** remembers where to fill in the missing number. For an i386
-`call rel32` that number is the signed distance in bytes from the end of
-the instruction to its target.
-
-Here are the file offsets in hexadecimal for our test job.
-
-| Offset | What goes there |
-|---|---|
-| `0x90` | `e8`, the call opcode |
-| `0x91` | Start of the four-byte field to patch |
-| `0x95` | First byte after the call |
-| `0xc0` | First instruction of `main` |
-
-Subtracting addresses cancels the common base. So `cc-patch-call-main`
-can use `0xc0 − 0x95 = 0x2b`. The bytes are `e8 2b 00 00 00` in file
-order. If you counted from the start of the field, where would the
-processor land?
-
-<details>
-<summary>Check the destination</summary>
-
-The mistaken distance would be `0x2f`. Adding it to `0x95` lands at
-`0xc4`, four bytes into the function. The CPU always adds this distance
-to the address **after** the call.
-
-</details>
+The expression parser has put 42 on the Forth stack. Now
+`cc-emit-mov-edx:eax-int` must write instructions that put the same
+value in `edx:eax` when the C program runs.
 
 ## Carry a value in two registers
 
-An i386 register holds 32 bits. The compiler uses pairs, written high
-half first. The current result lives in `edx:eax`. For a narrow integer
-the unused high bits must agree with its type. An unsigned value extends
-with zero bits. A signed value extends by repeating its sign bit.
-
-Start with the simplest case. The parser has put 42 on the Forth
-data stack. We want to write a load instruction into the output
-buffer. Where should the four bytes of the number go?
+We could load each 32-bit register separately. For 42 there's a
+shorter way. Load `eax`, then copy its sign bit into every bit of
+`edx`. The i386 instruction that does this is `cdq`. It takes one byte,
+`99` in hex.
 
 ```forth excerpt=cc/090-cc-emit.fth lines=245-247
 : cc-emit-mov-edx:eax-imm32
@@ -65,31 +18,27 @@ buffer. Where should the four bytes of the number go?
 ```
 
 The word `x{` uses the [same hex reader as `c{`](control.md#where-the-bytes-go).
-It sends each byte to `cc-emit-byte`. That word stores the byte at
-`cc-out-buf + cc-out-pos` and advances the position by one.
+Here it compiles a literal and a call to `cc-emit-byte` for each byte.
+That word appends the byte to `cc-out-buf` and advances `cc-out-pos`,
+the offset of the next free byte.
 
-Read this definition at three different times.
+Follow `b8` through three steps.
 
-1. **Loading the compiler.** The Forth reader sees `x{ b8 }`. It
-   compiles code that will append the byte `b8` when this word runs.
-2. **Compiling C.** The word runs. It appends `b8` at offset `0xcc`.
-   `cc-emit-4le` consumes 42 and writes its four low bytes, least
-   significant first. Finally the word appends `99`.
-3. **Running the result.** The processor reads `b8 2a 00 00 00` as
-   “load 42 into `eax`.” It reads `99` as `cdq`, which copies the sign
-   bit of `eax` across `edx`. The pair is now `00000000:0000002a`.
+1. **Load the compiler.** The Forth reader sees `x{ b8 }` inside a
+   definition. It compiles a call that will write `b8`.
+2. **Compile the C file.** The definition runs. It writes `b8` at
+   offset `0xcc`. Then `cc-emit-4le` takes 42 off the Forth stack and
+   writes `2a 00 00 00`, least significant byte first. The last
+   call to `cc-emit-byte` appends `99`.
+3. **Run the executable.** The processor reads `b8 2a 00 00 00` as
+   “load 42 into `eax`.” The sign bit is zero, so `cdq` clears `edx`.
+   The pair holds `00000000:0000002a`.
 
-The Forth word has finished after six bytes. In the
-[bytes we inspected](load.md#follow-42-from-text-to-exit-status)
-there are **two** copies of `99`. Who wrote the second? Keep that
-question open until we reach the return statement.
+## When does the short load work?
 
-### When is the short load safe?
-
-The two digits of `42` give us a nonnegative value. So does the
-decimal spelling `2147483648`. If we put the latter into `eax` and
-ran `cdq`, the high half would become `ffffffff` because bit 31
-is set. We need a second load to put the correct high half in `edx`.
+Try the same steps with 2³¹, or 2,147,483,648. The low half is
+`80000000` in hex. Its sign bit is one, so `cdq` would fill the high
+half with ones. We need zeros.
 
 ```forth excerpt=cc/090-cc-emit.fth lines=258-263
 : cc-emit-mov-edx:eax-int
@@ -100,20 +49,16 @@ is set. We need a second load to put the correct high half in `edx`.
   then, ;
 ```
 
-The division tests the value. For 42, `dup` keeps a copy for the
-writer and the quotient is zero, so `if,` takes the second path.
-Even `42LL` can use that short load. The C type and the number of
-instructions needed to form a value are separate decisions.
+The compiler treats a leading minus as a separate operator. The
+literal itself is always nonnegative. `dup` keeps the original
+value for the writer. If division by 2³¹ gives zero, the compiler
+chooses the short load. Otherwise it writes separate loads for
+`eax` and `edx`. Even `42LL` takes the short path.
 
-An operation has to preserve this representation. To add two pairs,
-`cc-emit-add-edx:eax-ebx:ecx` adds the low halves first. If the sum
-overflows 32 bits, the processor sets its carry flag. The next instruction
-adds both high halves and that carry. Try adding one to
-`00000000:ffffffff` as a `long long`. The low half becomes zero and the
-carry makes the high half one.
-
-We've met the word that emits a load. Now find
-[the parser decision that calls it](cc-expressions.md#one-number-and-a-semicolon).
+That accounts for `b8 2a 00 00 00 99`. Look again at the
+[executable](load.md#follow-42-from-text-to-exit-status). The next
+byte is **another `99`**. To find out why, return to the
+[word that asked for the expression](cc-statements.md#who-consumes-the-semicolon).
 
 ## Source for the executable format and instructions
 

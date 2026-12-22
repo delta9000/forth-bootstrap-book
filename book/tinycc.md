@@ -1,31 +1,27 @@
 # Where the two builds agree
 
-Suppose two people hand you a C compiler called `tcc`. One built it with
-the Forth compiler you have just read. The other used MesCC, the C
-compiler in the GNU Mes project. You compare the files. They differ.
-
-Has the bootstrap failed? First ask **which build of TinyCC** you have
-in your hands. Our [two small executables](cc-program.md#one-byte-the-shell-cannot-see)
-gave the same exit status and differed by one byte. This time we can
-go further. We can ask each compiler to build another compiler, then
-compare the files they produce.
+We could spot the [difference between 42 and 298](cc-program.md#one-byte-the-shell-cannot-see)
+because we knew which byte to look at. Our next executable is a
+975,624-byte C compiler. This time we have another way to test it.
+We can ask it to rebuild itself and compare the results with a
+published build.
 
 ## Change the input, keep the compiler
 
-The small job in [Run the compiler](load.md) gave the compiler one C
-file. The job for TinyCC does the same. That file, `tinycc/direct-input.c`,
-includes Janneke's bootstrap fork of TinyCC 0.9.26
-(`tcc-0.9.26-1147-gee75a10c`) and the parts of GNU Mes 0.28's C library
-needed to build it. The file `tinycc/mes-libc-native.c` supplies the
-system call wrappers. The preprocessor follows those includes. Building
-one unit lets the compiler use its own calling convention everywhere,
-with eight bytes per argument and four bytes per pointer.
+The Forth job for TinyCC still takes one C file. Instead of the line
+that returns 42, we give it `tinycc/direct-input.c`. Its includes
+bring together TinyCC 0.9.26 (`tcc-0.9.26-1147-gee75a10c`), the parts
+of GNU Mes 0.28's C library it needs, and the system call wrappers in
+`tinycc/mes-libc-native.c`. Compiling them together lets every function
+use the same calling convention, with eight-byte argument slots and
+four-byte pointers.
 
 <details>
-<summary>The first TinyCC job and driver</summary>
+<summary>Compare the two Forth jobs</summary>
 
-Compare arguments 3 and 4 with the small job. The two extra paths at
-5 and 6 tell the preprocessor where to find Mes headers.
+As in [the small job](load.md), arguments 3 and 4 supply the output
+and input paths. Arguments 5 and 6 tell the preprocessor where to
+find the Mes headers.
 
 ```forth file=tinycc/jobs/tcc-first.fth
 \ tinycc/jobs/tcc-first.fth -- the i386 seed's job that compiles the
@@ -50,11 +46,10 @@ include forth/layers.fth
 include tinycc/tcc-compile.fth
 ```
 
-`tcc-main` uses the same parsing and emission words as `tool-main`.
-The first TinyCC driver requests mode 384 (octal 0600) when creating
-the file. The host build script runs the newly built `chmod` to make the
-result executable. The earlier driver had to create executable tools
-before `chmod` existed.
+Compare `tcc-main` below with `tool-main`. Both use the same parser
+and instruction writers. The TinyCC driver creates the file with
+mode 0600. The build script can now use the newly built `chmod` to
+make it executable.
 
 ```forth file=tinycc/tcc-compile.fth
 \ tinycc/tcc-compile.fth -- the native-mode driver that compiles the
@@ -97,25 +92,35 @@ tcc-main
 
 </details>
 
-The host script `tinycc/build-first-tcc.sh` builds the tools, prepares
-the sources and runs this job. Its output is `build-out/tinycc/tcc-first`.
-The boot builds the corresponding file at `/usr/bin/tcc-mes`. The
-name comes from the place it occupies in live-bootstrap's script.
+On Linux, `tinycc/build-first-tcc.sh` produces
+`build-out/tinycc/tcc-first`. The boot puts the corresponding
+compiler at `/usr/bin/tcc-mes`. To see how it gets there, go back
+to the first row of [our map](start.md#the-whole-bootstrap-on-one-page).
+
+## What starts the machine?
+
+In the exercises Linux ran the seed. For the boot, the host assembles
+one executable for the disk, the 512-byte boot sector of **builder-hex0**.
+
+1. The boot sector assembles the rest of the kernel from hex0 text.
+   The kernel assembles the Forth seed and a small command runner,
+   `kaem-optional-seed`.
+2. The runner starts the seed with the library and a job to build
+   `kaem`. This new command runner takes over.
+3. `kaem` starts the seed repeatedly to build eleven tools. The tools
+   check, unpack and prepare the three source archives on the disk.
+4. The seed runs the TinyCC job. From here, TinyCC can compile its
+   own source.
 
 ## Compare the right files
 
-A **pin** is an expected digest recorded before a test runs. A matching
-digest gives strong evidence that two files have the same bytes. What
-you learn depends on where the expected digest came from.
+The live-bootstrap project builds its first TinyCC with MesCC,
+the C compiler in GNU Mes. We build ours with Forth. Both routes
+then follow `steps/tcc-0.9.26/pass1.kaem`. Each compiler builds
+the next. The script installs the last build, `tcc-boot2`, as `tcc`.
 
-Here are the recorded SHA-256 prefixes from `tinycc/README.md`. The
-checks use full digests. Follow each column down. In both builds,
-live-bootstrap's `steps/tcc-0.9.26/pass1.kaem` gives us the sequence.
-`tcc-mes` builds `tcc-boot0`. That compiler builds `tcc-boot1`,
-which builds `tcc-boot2`. The script installs the last one as `tcc`.
-
-Find the first row that agrees. Which **two different executables**
-built the matching files?
+Read down the two middle columns. Which pair of **different**
+compilers first produces a matching pair?
 
 | File in `/usr/bin` | Forth route | Published by live-bootstrap | Reference for the Forth route |
 |---|---|---|---|
@@ -124,51 +129,23 @@ built the matching files?
 | `tcc-boot1` | `d9116def` | `d9116def` | Published digest |
 | `tcc` | `b9dce87d` | `b9dce87d` | Published digest |
 
-The two copies of `tcc-boot0` differ, yet they produce matching
-copies of `tcc-boot1`. That's the meeting point on our
-[map](start.md#the-whole-bootstrap-on-one-page).
+The two copies of `tcc-boot0` differ. **They produce matching copies
+of `tcc-boot1`.** The installed `tcc` also matches.
 
-The first two rows check that this route still makes the same files
-as before. Their pins live in `tests/pins/tinycc.sha256`. The last two
-and six installed library files must match the published checksums in
-`tcc-0.9.26.x86.checksums`. The first compiler can choose different
-instructions for the same C. Once the two builds are using TinyCC's
-code generator, their outputs can converge. The test measures where
-that happens. Even the working directory matters when debug information
-records a path.
+The table shows the first eight digits of the SHA-256 digests from
+`tinycc/README.md`. The checks use the full digests. A **pin** is
+an expected digest recorded in advance. Its source matters.
 
-Suppose a change preserves the last row but changes `tcc-boot0`.
-Should the check pass?
+- The first two files must match this project's own pins in
+  `tests/pins/tinycc.sha256`. A change to `tcc-boot0` fails the
+  check even if the final `tcc` still matches.
+- The last two compilers and six installed library files must match
+  live-bootstrap's `tcc-0.9.26.x86.checksums`. Of the 33 files the
+  host reads back from the boot, only these eight are checked
+  against those published digests.
 
 <details>
-<summary>Check both comparisons</summary>
-
-The published result still agrees, but this route has lost an
-intermediate result it promised to reproduce. The default comparison
-fails. Inspect the changed inputs and generated bytes before changing
-a pin. Conversely, matching both local pins says nothing yet about the
-files that live-bootstrap publishes.
-
-</details>
-
-## What starts the machine?
-
-In the host exercises Linux ran the seed. In the boot the host assembles
-one executable for the disk, the 512-byte first stage of **builder-hex0**.
-That boot sector assembles the second stage from hex0 text. The
-kernel's own assembler then builds the Forth seed and a small command
-runner named `kaem-optional-seed`. The runner starts the seed on the
-library and a job to build `kaem`, which runs the remaining commands.
-
-The new `kaem` starts the seed repeatedly to build eleven tools.
-One checks the three source archives on the disk. Others unpack and
-prepare them. The seed builds the first TinyCC. From there the boot
-uses live-bootstrap's build commands with that compiler in place.
-The host reads back 33 files. Those include the ten in the comparison
-above, the seed itself, and tools and intermediate results with their
-own checks. Only eight of the 33 use the published TinyCC checksums.
-
-## Reproduce a comparison
+<summary>Reproduce the host comparison or the full boot</summary>
 
 Start in the pinned `forth-bootstrap/` checkout on x86-64 Linux with
 Python 3 and `curl`. The fourth archive is builder-hex0, used to make
@@ -201,8 +178,13 @@ host. The second runs the guest in software. Either way, look for
 `one-boot-check: OK, 33 files`. Adding `--probe` checks prerequisites
 without doing the build.
 
-These checks read live-bootstrap's published digests. They do not run
-MesCC again. The two routes share sources, build commands and a target.
-Both could reproduce the same defect. What you can now ask of any
-bootstrap is precise. Which program ran first? Which bytes crossed
-each boundary? Who supplied the expected result?
+</details>
+
+The check reads published digests without rerunning MesCC. Both
+routes share sources, build commands and a target, so they could
+share a defect.
+
+At the start we gave the seed `21 21 +`. By teaching it one word
+at a time, we built a compiler that could translate `return 42;`
+and then TinyCC itself. Two builds later, at `tcc-boot1`, we have
+a result we can check against bytes published by another project.

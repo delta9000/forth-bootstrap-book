@@ -1,20 +1,15 @@
-# Statements and branches
+# Finishing the return
 
-The expression parser has finished `42`. Its six bytes are in the
-output buffer. The C function promises to return an `int`. We still
-owe the caller a return instruction, and we still have a semicolon
-to account for.
+The load ends with `99`, which extends the sign of `eax` into
+`edx`. The next byte does the same thing again. The return parser
+shows us why.
 
 ## Who consumes the semicolon?
 
-Suppose you were writing the parser for `return`. Some functions
-can end a statement with just `return;`. You need to inspect the
-next token before deciding whether to ask for an expression. If it
-is a number, how do you let the expression parser read it too?
-
-In the definition below, `[char] ;` supplies the character code for
-a semicolon. The final unquoted `;` ends the Forth definition. Trace
-the `else,` arm for `return 42;`.
+Look at `cc-parse-return`. A function returning `void` can use a bare
+`return;`, so the parser has to inspect the next token before it
+asks for an expression. In Forth, `[char] ;` supplies the character
+code 59. The final `;` ends the Forth definition.
 
 ```forth excerpt=cc/110-cc-decl.fth lines=355-368
 : cc-parse-return
@@ -33,21 +28,14 @@ the `else,` arm for `return 42;`.
   then, ;
 ```
 
-The test asks whether the token is punctuation and its code is 59.
-For a bare return the answer is yes, and the test itself has already
-taken the semicolon. Here the test found `42` instead, so
-`cc-putback-token` gives the number back.
+The test asks whether the token is punctuation with code 59.
+For a bare return, that test takes the semicolon. In `return 42;`
+it finds the number, so the `else,` arm gives it back and calls
+`cc-parse-expr`.
 
-Inside the expression parser, `cc-parse-unary` checks for a prefix
-operator like `-`. It finds `42` and gives it back once more.
-`cc-parse-operand` can now take it without reading another byte.
-The first word to read the semicolon is `cc-parse-postfix-ops`,
-which looks for an operation after the number.
-
-Track two positions through the same line. The input position counts
-bytes from zero in `int main(void) { return 42; }`. The output
-position is the offset where the compiler will write its next byte.
-Each row shows the state **after** the action.
+Follow the two positions in `int main(void) { return 42; }`. Each row
+shows the next byte to read and the next byte to write after the
+action. Both offsets count from zero.
 
 | Action | Input position | Pending token | Output position |
 |---|---:|---|---:|
@@ -58,82 +46,56 @@ Each row shows the state **after** the action.
 | Convert the result and emit the return | 27 | `;` | `0xd8` |
 | Take the semicolon | 27 | none | `0xd8` |
 
-Here is the answer to the [second `99`](cc-output.md#carry-a-value-in-two-registers).
-The first `99` belongs to the load. The second, at `0xd2`, comes
-from converting the expression to the declared return type. The
-compiler does this even when the two types already agree. There is
-no enclosing `switch` to leave, so the next bytes are the five that
-restore the stack and return. This sequence is the **epilogue**.
+The expression parser reads past `;` while looking for another
+operator. It leaves the token pending. The return parser can now
+write six more bytes without reading any more input.
 
-One last check. If the parser called `cc-next-token` instead of
-honoring the pending token, what character would it find after
-skipping whitespace?
+## Why the sign extension runs twice
+
+The load of 42 supplied the first `99`. Now `cc-native-return-type @`
+fetches the type declared for `main`. For a signed four-byte `int`,
+`cc-emit-convert-edx:eax` writes `99` even when the expression
+already has that type.
+
+There's no enclosing `switch` to unwind, so the **epilogue** comes
+next. It uses a fixed reference point on the stack, the frame
+pointer, to restore the caller's stack before returning.
+
+| Offset | Bytes | What the processor will do |
+|---|---|---|
+| `0xcc` | `b8 2a 00 00 00 99` | Load 42 and extend its sign into `edx`. |
+| `0xd2` | `99` | Extend the sign again for the declared return type. |
+| `0xd3` | `8d 65 08` | Restore the stack pointer. |
+| `0xd6` | `5d` | Recover the caller's frame pointer. |
+| `0xd7` | `c3` | Return to the caller. |
+
+Finally `cc-expect-punct-c` takes the pending semicolon. If it
+ignored the saved token and read from byte 27, it would skip a
+space, find `}` and report a missing semicolon.
 
 <details>
-<summary>Check the cursor before reading</summary>
+<summary>Check a jump between two returns</summary>
 
-The reader is already past `;`. Reading afresh would reach `}` and
-the check for a semicolon would fail. `cc-expect-punct-c` uses
-`cc-next-token-keep`, so it takes the saved `;` and leaves `}`
-for the enclosing block.
+In the [example with two declarations of x](cc-types.md#find-the-visible-declaration),
+a false condition must skip the inner return. As in the
+[second version of `choose`](arena.md#keeping-a-decision-alive),
+the compiler leaves room for a jump and fills in the distance
+when it knows where the other path starts.
 
-</details>
-
-## Check both paths
-
-Return to the [two declarations of x](cc-types.md#find-the-visible-declaration).
-The condition in `if (x)` asks whether the pair `edx:eax` holds zero.
-`cc-emit-test-edx:eax` tests the low half first. If that half is nonzero
-the result is settled. Otherwise it tests the high half too.
-
-The compiler must now arrange for a false condition to skip the inner
-block. `cc-parse-if` emits a conditional jump with four blank bytes,
-compiles the block, then checks the next token for `else`. Here it finds
-`return`, puts that token back and patches the jump to the current end
-of the output.
-
-| File offset | Action in the program with two declarations |
+| File offset | What goes there |
 |---|---|
-| `0xeb` | Jump if zero, encoded as `0f 84 1f 00 00 00` |
-| `0xf1` | Start of the inner block, which returns 7 |
-| `0x110` | Start of the outer return, using the first `x` |
+| `0xeb` | Jump if zero, encoded as `0f 84 1f 00 00 00`. |
+| `0xf1` | Start of the block that returns 7. |
+| `0x110` | Start of the outer return. |
 
-Check the distance. The instruction after the jump starts at `0xf1`.
-Adding `0x1f` gives `0x110`. Changing the first initializer to zero
+The processor measures from the end of the jump. Add `0x1f` to
+`0xf1` to reach `0x110`. Changing the first initializer to zero
 would take this jump and return zero.
 
-## Give each jump an owner
-
-A loop may have many `break` statements. Every one needs the address
-just past the loop. `cc-parse-while` saves the enclosing lists of
-unfinished jumps, starts fresh lists, then patches the jumps from this
-loop before restoring the enclosing lists. This is what keeps a `break`
-in an inner loop from terminating the outer loop.
-
-A `continue` skips the rest of the body. In a `while` loop that takes
-execution back to the condition. Where must `continue` go in
-`for (i = 0; i < 3; i++)`? Consider what would happen if the loop body
-contained only `continue;`.
-
-<details>
-<summary>Check which expression must still run</summary>
-
-Jump to the step, `i++`. Jumping directly to the condition would leave
-`i` at zero forever. `cc-parse-for` records the step's source range,
-compiles the body, then goes back to that range to emit the step at the
-destination of the `continue` jumps. It restores the lexer state before
-moving on.
-
 </details>
 
-A jump must also leave the stack ready for its destination. A `switch`
-saves the previous `edi:esi` pair on the stack. A `continue` that leaves
-the switch bypasses its normal restore instructions. Look for the
-difference of the two depths in `cc-parse-continue-stmt`. That is how
-many saved pairs the generated code must pop on this path.
-
-We've followed a return as far as its last byte. [Where does the
-processor go when it runs that byte?](cc-program.md#start-the-executable)
+We can now read all twelve bytes of `return 42;`. The last one
+tells the processor to return. [Who called `main`?](cc-program.md)
 
 ## Source for statements and return
 

@@ -1,18 +1,15 @@
-# Expressions and values
+# Parsing the expression
 
-The lexer has recognized `42`. We know which instructions can load
-it. Who connects those two pieces? Follow the expression parser until
-it reaches the first word that can do something with the number.
+After `return`, the parser finds `42`. That could be the entire
+expression or the start of something longer, such as `42 + 1`.
+Either way the compiler can already write the instructions to
+load 42.
 
 ## One number and a semicolon
 
-The parser divides the work by precedence. A word that handles
-addition first asks for a product. The word that handles products
-first asks for a single operand, possibly with a sign. For `42`,
-all that asking leads to the number itself.
-
-These are the first lines of `cc-parse-operand`. The rest of the
-definition handles other kinds of tokens.
+The parser divides the work by precedence. To read a sum, it first
+asks for a product. To read a product, it needs an operand. Here
+are the first lines of `cc-parse-operand`.
 
 ```forth excerpt=cc/100-cc-expr.fth lines=482-487
 : cc-parse-operand
@@ -23,22 +20,20 @@ definition handles other kinds of tokens.
   then,
 ```
 
-Read `tok-kind @ tk-num =` as “is this a number?” For `42` the
-answer is true. The next two lines do different jobs.
+`cc-next-token-keep` takes the number. The test `tok-kind @ tk-num =`
+succeeds. The next two lines do the work.
 
-| Forth code | What it leaves behind |
-|---|---|
-| `cc-integer-literal-type cc-last-expr-type !` | The [type code](cc-types.md#fit-a-type-in-one-cell) for `int` in a variable. |
-| `tok-num @ cc-emit-mov-edx:eax-int` | The [six bytes of the load](cc-output.md#carry-a-value-in-two-registers) in the output buffer. |
+- `cc-integer-literal-type` produces the code for `int`. The store
+  `cc-last-expr-type !` saves it.
+- `tok-num @` puts 42 on the Forth stack. `cc-emit-mov-edx:eax-int`
+  consumes it and writes instructions to the output buffer.
 
-`exit,` returns from this Forth word. The parser has used up the
-copy of 42 on the Forth stack. **What it has made is a way for the
-future program to get 42.**
+`exit,` returns from this Forth word. The value has left the Forth
+stack. **The output buffer now holds instructions to recreate 42.**
 
-Now imagine the next token is `*`. The parser for products has more
-work to do. In our file the next token is `;`. Each level that
-looks at it gives it back. When the last level finishes, the
-[semicolon is still waiting](cc-input.md#give-one-token-back).
+The parser looks for an operator and finds `;`. Each level that
+looks at the semicolon [gives it back](cc-input.md#give-one-token-back).
+Eventually control returns to the word that started the expression.
 
 ```forth excerpt=cc/100-cc-expr.fth lines=1489-1491
 : cc-parse-expr
@@ -46,21 +41,15 @@ looks at it gives it back. When the last level finishes, the
   cc-emit-materialize ;
 ```
 
-`cc-parse-comma` handles a possible list of expressions separated by
-commas. Here the list has one member. `cc-emit-materialize` makes
-sure the generated instructions will leave a value ready for use.
-For a literal the load is already there, so this step writes no bytes.
+`cc-parse-comma` handles expressions separated by commas. Our list
+has one member. `cc-emit-materialize` makes sure the generated code
+will leave a value ready to use. For a literal the load already does
+that, so this step writes no bytes.
 
 <details>
-<summary>Trace the actual calls through the grammar</summary>
+<summary>Trace the calls in the source</summary>
 
-The grammar comment near the top of `cc/100-cc-expr.fth` shortens
-the path from `expr` to `assign`. The definition above goes through
-`comma`. The middle arm of `?:` also calls the comma parser, through
-`cc-parse-comma-fwd`. Follow the definitions for the exact calls.
-
-For `42` the calls descend in this order. Restore the prefix
-`cc-parse-` to each name to find its definition.
+Add `cc-parse-` to each name to find the corresponding Forth word.
 
 ```text
 expr → comma → assign → ternary
@@ -69,48 +58,35 @@ expr → comma → assign → ternary
      → unary → primary → operand
 ```
 
-Those are calls made by Forth during compilation. They explain how
-one line of C can exercise so much compiler code and still leave just
-a handful of instructions in the file.
+The grammar sketch in `cc/100-cc-expr.fth` abbreviates the path
+from `expr` to `assign`. The definition above shows the intervening
+call to `comma`.
 
 </details>
 
-## Decide what the next operation needs
+## Two other ways to make 42
 
-`cc-parse-operand` can emit a load for an integer literal immediately.
-A reference through a pointer needs more care. In `*p = 42`, the left
-side specifies where to store. In `return *p;`, the program needs the
-value at that same address.
-
-The compiler keeps a tag alongside the type. For a pointer `p` to an
-`int`, the tag `lv-deref` tells the compiler that the pair still holds
-an address. If the caller needs a value, `cc-emit-materialize` emits
-a four-byte load and sign extension. Assignment can use the saved
-address for a store instead. In either case the type determines how
-many bytes to touch.
-
-## Save the left operand
-
-What changes when the expression needs three numbers?
+The parser has to respect both precedence and types. Predict which
+of these programs the compiler can translate.
 
 ```c example=compiler status=42
 int main(void) { return 50 - 2 * 4; }
 ```
 
-Multiplication takes precedence. The compiler has already emitted
-the load of 50 when it sees the minus sign. Loading 2 would overwrite
-50. Where could the generated program keep it while computing the
-right operand?
+```c example=compiler error=131 line=1
+int main(void) { return 84LL / 2; }
+```
 
-`cc-parse-add` asks `cc-parse-mul` for **each** operand of `-`.
-The first call reads 50 and puts back the minus sign. The second call
-must finish all of `2 * 4` before the subtraction can run. The parser
-keeps type information on the Forth stack and emits pushes and pops
-for the values on the future C program's stack.
+<details>
+<summary>Follow the subtraction on the stack</summary>
 
-Trace the emitted instructions at run time. The temporary stack shows
-only saved expression values, with the top at the right. All values here
-are decimal.
+`cc-parse-add` asks `cc-parse-mul` for each operand of `-`. The first
+call reads 50. The second reads all of `2 * 4`. Loading 2 would
+overwrite 50, so the compiler emits instructions to save 50 on the
+C program's stack.
+
+Here are the values at run time, in decimal. The top of the
+temporary stack is on the right.
 
 | Operation | Temporary stack | `edx:eax` |
 |---|---|---|
@@ -120,44 +96,25 @@ are decimal.
 | Restore 2 and multiply by 4 | 50 | 8 |
 | Restore 50 and subtract 8 | empty | 42 |
 
-Each time, `cc-native-binop-apply` first emits a move of the right operand
-into `ebx:ecx`, then a pop of the left into `edx:eax`. Reversing those
-roles would pass the multiplication test and fail the subtraction.
-
-For a condition in `#if`, the preprocessor needs the answer during
-compilation. `cc-pp-eval-text` uses the same operator table but chooses
-the column of Forth words that calculate results.
-
-## Find the limit
-
-The compiler targets a fixed set of sources. It can accept C outside
-that set without implementing its meaning. For example, the floating
-types can carry bits, but there is no floating-point arithmetic.
-The test `tests/cc/gates/die-100-float-arithmetic.c` stops at the dot
-in `1.5`. The parser tries to access a field on a number and reports
-error 100. It never reaches `d + d`. That test tells us nothing about
-whether the compiler would reject the addition on its own.
-
-Would the small values in this example be enough for the compiler to
-accept it?
-
-```c example=compiler error=131 line=1
-int main(void) { return 84LL / 2; }
-```
-
-<details>
-<summary>Compare the operand type with the division instructions</summary>
-
-The `LL` makes the common type `long long`. The division encoders use
-only the low halves of the pairs as operands. `cc-native-binop-emit`
-therefore stops compilation with `cc: line 1: error 131`. A rule based
-on the type also covers division of two variables whose values will
-only be known later.
+The program exits with status 42. A compiler that reversed both
+pairs of operands would still get 8 for the product, then −42 for
+the difference.
 
 </details>
 
-Return to the original `42`. We have six bytes to load it.
-[Who adds the return instruction and takes the waiting semicolon?](cc-statements.md#who-consumes-the-semicolon)
+<details>
+<summary>Check the division before trying to run it</summary>
+
+`84LL` makes the common type `long long`. The division instructions
+use only the low 32 bits of each operand. `cc-native-binop-emit`
+refuses this type even when both numbers are small. Expect
+`cc: line 1: error 131` on standard error, status 131 and no new
+executable.
+
+</details>
+
+In our original program the entire expression is one literal.
+Let's [work out the bytes that load it](cc-output.md).
 
 ## Source for expressions
 

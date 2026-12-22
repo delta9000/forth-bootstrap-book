@@ -1,26 +1,41 @@
-# From files to tokens
+# From characters to tokens
 
-The program we just compiled is short enough to keep in view.
+The line we gave the compiler contains three tokens between the
+braces. We can see the keyword `return`, the number `42` and the
+semicolon. The compiler starts with a row of bytes.
 
 ```c
 int main(void) { return 42; }
 ```
 
-Follow the two digits in `42`. At first they occupy two bytes in a file.
-Three readers will handle them. The preprocessor expands names in the
-text, the lexer groups bytes into tokens, and the parser decides what the
-tokens mean together. Why keep the digits once the lexer knows the value?
+The **preprocessor** expands macros and includes other files. Our
+line needs neither, so it reaches the **lexer** unchanged. The lexer
+groups bytes into tokens for the parser.
+
+<details>
+<summary>Try the same return with a macro</summary>
+
+```c example=compiler status=42
+#define ANSWER VALUE
+#define VALUE 42
+int main(void) { return ANSWER; }
+```
+
+The preprocessor replaces `ANSWER` with `VALUE` and scans the
+replacement again. That produces `42`. Both directive lines keep
+their newlines, so the lexer sees the number on line 3.
+
+</details>
 
 ## Read just enough
 
-Count from zero in the line above. The `4` is at byte 24, the `2` at
-25 and the semicolon at 26. When the lexer stops reading a number,
-where should it leave the reader? If it silently discarded the
-semicolon, the statement parser would see the closing brace instead.
+Count from zero in the original line. The `4` is at byte 24, the `2`
+at 25 and the semicolon at 26. The lexer has to see the semicolon
+to know the number is complete. It must leave that byte for the
+next token.
 
-The lexer can **look** at a byte with `cc-peek-char` and **take**
-it with `cc-next-char`. Start with zero, multiply by ten and add
-the value of each digit. Here is the entire decimal loop.
+`cc-peek-char` looks at a byte. `cc-next-char` takes it. Watch where
+the decimal loop uses each one.
 
 ```forth excerpt=cc/050-cc-lex.fth lines=267-278
 : cc-lex-number-dec
@@ -37,54 +52,45 @@ the value of each digit. Here is the entire decimal loop.
   tk-num tok-kind ! ;
 ```
 
-In this definition `[lit] 10` supplies the number 10.
-The word `[char] 0` supplies the character code for the digit zero. Subtract
-that code from the code for `4` to get the number 4. The word
-`digit?` tests whether a byte is a decimal digit. The loop continues
-while we have input and the next byte passes that test.
+Start at zero. Between `begin,` and `while,` we test two conditions.
+Input must remain and the next byte must be a digit. If both hold,
+the loop runs its body and `repeat,` sends us back to the test.
 
-| Next byte | Value before | Action | Next position |
-|---|---:|---|---:|
-| `4` | 0 | Take it. Keep 0 × 10 + 4. | 25 |
-| `2` | 4 | Take it. Keep 4 × 10 + 2. | 26 |
-| `;` | 42 | Stop. Save 42 in `tok-num`. | 26 |
+Multiply the running value by ten and add the digit. `[lit] 10`
+supplies the multiplier. `[char] 0` supplies the character code for
+zero. Subtracting it from the code for `4` gives the number 4.
 
-`cc-next-char drop` advances the position and discards the copy of
-the byte we already inspected. The enclosing word `cc-lex-number` also
-handles suffixes and records where the spelling starts and ends.
+| Next byte | Calculation | Value | Next position |
+|---|---|---:|---:|
+| `4` | 0 × 10 + 4 | 4 | 25 |
+| `2` | 4 × 10 + 2 | 42 | 26 |
+| `;` | Stop and save the value in `tok-num` | 42 | 26 |
+
+`cc-next-char drop` advances past each digit and discards the byte
+we've already used. The semicolon fails `digit?`, so the loop exits
+before it can advance again.
 
 ## Keep the right facts
 
-The lexer reuses a small set of cells. **Read the kind first.** That
-tells you which other cells describe this token. Reading new text can
-give an old field a different job.
+The lexer reuses the same cells for every token. **Read the kind
+first.** It tells us how to interpret the other cells.
 
-| Text | Kind | What to read |
+| Spelling | Kind | Value |
 |---|---|---|
-| `return` | `tk-kw` | `tok-kw-id` is `kw-return`. |
-| `42` | `tk-num` | `tok-num` is 42. The spelling occupies two bytes. |
-| `;` | `tk-punct` | `tok-num` is now 59, the ASCII code for `;`. |
-
-Change `42` to `42U`. Which fields would tell the two tokens apart?
-
-<details>
-<summary>Check your prediction</summary>
-
-Both have kind `tk-num` and value 42. The second spelling has length
-three and ends with `U`. The compiler needs that letter to choose
-an unsigned type. It can recover it from the slice of `cc-src-buf`
-starting at `tok-str-addr` and extending for `tok-str-len` bytes.
-
-</details>
+| `return` | `tk-kw` | `tok-kw-id` holds `kw-return`. |
+| `42` | `tk-num` | `tok-num` holds 42. |
+| `;` | `tk-punct` | `tok-num` now holds 59, the ASCII code for `;`. |
 
 ## Give one token back
 
-The expression parser has a problem. After `42` it might see `+`,
-which would continue the expression, or `;`, which belongs to the
-statement. How could it look ahead without losing the next token?
+After a number, `+` would continue the expression. A semicolon ends
+the statement. The expression parser has to read the next token to
+tell which it has. How can it leave the semicolon for the statement
+parser?
 
-It already has the token in those cells. One more bit of information
-will do. **Is this token still waiting for someone to take it?**
+One flag is enough. `cc-putback-token` marks the current token as
+pending. The next `cc-next-token-keep` clears the flag and uses the
+token already in the cells.
 
 ```forth excerpt=cc/050-cc-lex.fth lines=650-660
 : cc-next-token-keep
@@ -100,54 +106,16 @@ will do. **Is this token still waiting for someone to take it?**
   true cc-tok-pending ! ;
 ```
 
-After reading the semicolon the byte position is 27. Putting it back
-sets the pending flag. The next `cc-next-token-keep` clears that flag
-and keeps the token. The position is still 27. This also works when
-several parts of the parser take turns looking at the same semicolon.
+Once the lexer takes the semicolon, the byte position is 27.
+Giving the token back and taking it again both leave the position
+at 27. Only the flag changes.
 
-## Where the text lives
+For a number, the lexer also saves the spelling. `tok-str-addr`
+and `tok-str-len` identify a slice of the preprocessed text in
+`cc-src-buf`. The text stays in place throughout the parse.
 
-Why is it safe to save just an address and length for the spelling?
-Remember how the Forth reader could overwrite `dup` with `+`. The C
-lexer has a different arrangement.
-
-`tests/cc/job.fth` registers the C file by name. This matters on
-builder-hex0, where descriptor zero carries the boot commands.
-`cc-load-files` appends the named files to `cc-in-buf` in order, without
-inserting a separator. If one file ends with `ret` and the next starts
-with `urn`, the preprocessor sees `return`.
-
-`cc-read-all` requires a byte of spare room. At exactly the capacity,
-it would take another read to distinguish a complete file from a prefix
-of a longer one. The loader refuses both with error 20. The preprocessor
-gets a separate, larger buffer for the result. Once it finishes, the
-lexer can refer to any spelling by address and length for the rest of
-the compilation.
-
-## Follow a macro through two replacements
-
-A `#define` records a name and its replacement text. What number reaches
-the lexer in this version?
-
-```c example=compiler status=42
-#define ANSWER VALUE
-#define VALUE 42
-int main(void) { return ANSWER; }
-```
-
-`cc-pp-ident` finds `ANSWER` and `cc-pp-expand-object` scans its body
-again. That scan sees `VALUE`, which expands to `42`. The newlines from
-the two directives remain, so the function is still on line 3.
-
-What keeps `#define X X` from expanding forever? A macro is busy while
-the preprocessor scans its body. The inner `X` gets copied with a mark in
-a separate buffer that keeps that occurrence from expanding on a later
-scan. A fresh `X` elsewhere can still expand.
-
-Cover the macro definitions. At the moment the lexer reads `42`,
-how much of that history does it need? For this number it needs
-only the resulting spelling and value. Next, see how
-[the spelling decides the type](cc-types.md#count-bytes-on-the-target).
+Change `42` to `42LL`. The value is still 42. The extra letters
+[change its type](cc-types.md#count-bytes-on-the-target).
 
 ## Source for input, preprocessing and tokens
 

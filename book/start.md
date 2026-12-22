@@ -1,61 +1,54 @@
 # Two ways to get 42
 
-How do you build a C compiler on a machine that has none? Start with a
-program that can learn new operations. Give it enough definitions to
-read C and write machine code. Then give it the C source of a compiler.
+How do you build a C compiler on a machine that has none?
 
-Our **seed** is a 1,020-byte program for i386, the 32-bit x86
-architecture. That count includes its executable headers. The seed
-understands 21 operations in a language called Forth. Here is a
-complete file it can run.
+Start with a **seed** small enough to write by hand. Ours is a
+1,020-byte program for i386, the 32-bit x86 architecture. That count
+includes the executable headers. The seed knows 21 Forth operations,
+called **words**. Here's a complete file it can run.
 
 ```forth example=seed status=42
 21 21 + 0 0 0 0 0 1 syscall6
 ```
 
-Later the same seed will load a C compiler written in Forth. Give the
-compiler this file and it will write a second program.
+This program adds 21 to itself and exits with status 42. By the
+end of the book the same seed will run a C compiler written in Forth.
+Give that compiler one line of C and it will produce an executable
+that also exits with status 42.
 
 ```c
 int main(void) { return 42; }
 ```
 
-Both programs tell their caller **42**. The first one spells out how to
-leave a process. The second leaves that job to code the compiler writes.
-We will find the instructions that do it.
+Where did the five zeros and the system call go? We'll find the
+instructions that do their job, then use the compiler to build
+another compiler, TinyCC.
 
 ## The whole bootstrap on one page
 
-Keep asking **which program is running, and what does it leave for the
-next one?** Follow the right column down to see how a computer that
-can read pairs of hex digits ends up compiling C.
+A **bootstrap** builds each tool with the tools already at hand.
+Follow the steps from the top of the table. At each step, ask
+**what can we run now?**
 
-| What runs | What it makes possible |
+| What runs | What it gives us |
 |---|---|
 | [Boot sector](tinycc.md#what-starts-the-machine) | These 512 bytes assemble the rest of the builder-hex0 kernel from hexadecimal text. |
-| [Kernel assembler](seed.md) | It turns another file of hex digits into the Forth seed. It also assembles a small command runner. |
-| [Forth seed](compiler-loop.md) | It reads definitions, writes machine instructions for them and runs them. Now the language can grow. |
-| [Library](library.md) | Forth words take over reading the input. They can load more files, make decisions and reserve memory. |
-| [C compiler written in Forth](load.md) | It builds the tools and the first TinyCC from C source. You can try it on `return 42;` first. |
-| [TinyCC compiling its own source](tinycc.md#compare-the-right-files) | Later builds give us files we can compare with those built by a different route. The first compiler to match is `tcc-boot1`. |
+| Kernel assembler | The Forth seed and a small command runner. |
+| [Forth seed](compiler-loop.md) | Machine code for new Forth words. Each new word can help define the next. |
+| [Forth library](library.md) | Words that read files, choose between instructions and reserve memory. |
+| [C compiler written in Forth](load.md) | The tools to prepare the C sources and the first working TinyCC. |
+| [TinyCC](tinycc.md#compare-the-right-files) | Successive builds of TinyCC itself. At `tcc-boot1` we can match a compiler built by another route. |
 
-Where does Forth stop and C begin? **The library and the compiler
-are both Forth definitions.** In one run the seed reads the library,
-loads the compiler and uses it to translate a C file. When that run
-ends, we have a new executable. Running it is a separate step.
-
-We'll use Linux to try each piece before putting them together in
-one boot. If you can read a small C function, you can start here.
-We'll learn Forth and the machine instructions as we need them.
-On a first pass you can leave the full source listings closed.
+We'll start in the middle, with Linux running the seed. The last
+chapter puts the pieces together in one boot. If you can read a
+short C function, you can follow along. We'll learn Forth and i386
+as we go. You can leave the full source listings closed.
 
 ## Try the first file
 
-You need a shell, Git, Bash, coreutils and an x86-64 Linux machine
-that can run 32-bit i386 executables. The seed needs no installed
-32-bit C library. Start at the root of the book checkout. These
-commands get the exact source and the small assembler used in the host
-exercises.
+Start at the root of the book checkout on x86-64 Linux with Git,
+Bash and coreutils. These commands fetch the pinned sources and
+the assembler for the exercises.
 
 ```sh
 git submodule update --init forth-bootstrap
@@ -64,19 +57,22 @@ git submodule update --init vendor/stage0-posix
 git -C vendor/stage0-posix submodule update --init bootstrap-seeds
 ```
 
-Stay in `forth-bootstrap/` for the exercises. Here and throughout,
-paths such as `seed/SPEC.md` start in this directory. The host assembler
-reads **hex0**, pairs of hexadecimal digits with comments, and writes
-the bytes they describe.
+Stay in `forth-bootstrap/` for the exercises. The assembler reads
+**hex0**, pairs of hexadecimal digits with comments, and writes the
+bytes they describe.
 
 ```sh
 ./seed/build.sh
 sha256sum -c tests/pins/seed.sha256
 ```
 
-The build reports `1020 bytes`. The second command should print
-`seed-forth: OK`. It compares the assembled file with the recorded
-digest. Even a one-byte change can leave the size alone.
+Look for `1020 bytes` and `seed-forth: OK`. The first reports the size.
+The second compares the file's SHA-256 digest with the recorded one.
+Even a single wrong byte can leave the size unchanged.
+
+The seed needs i386 execution support. If your kernel lacks it, install
+QEMU user mode and prefix `./seed-forth` and the executables it writes
+with `qemu-i386`. You won't need a 32-bit C library.
 
 ```sh
 work=$(mktemp -d)
@@ -86,61 +82,47 @@ status=0
 printf 'exit %s\n' "$status"
 ```
 
-Expect `exit 42`. The shell prints this line. The seed writes nothing.
-It opens the file named on the command line. If the shell reports
-`Exec format error`, check the kernel's IA32 support. With QEMU user mode
-installed you can also run `qemu-i386 ./seed-forth "$work/answer.fth"`
-and capture its status the same way. Keep using that prefix on both
-the seed and the programs it writes. This runs individual examples
-under emulation. The final boot has its own requirements.
+Expect `exit 42`. The shell prints that line. The seed itself
+writes nothing.
 
 ## Read the stack
 
-Forth keeps its working values on a stack. Put the most recent value
-on the right. A name for an operation is a **word**. Apply each word
-to the values already there.
+Forth keeps values on a stack. Each word takes its inputs from the
+top, which we write on the right.
 
-| After reading | Stack | Why |
+| After reading | Stack | What happened |
 |---|---|---|
-| `21 21` | `21 21` | Each number adds one value. |
-| `+` | `42` | Addition takes two values and leaves their sum. |
-| `0 0 0 0 0 1` | `42 0 0 0 0 0 1` | Supply five unused arguments and a call number. |
-| `syscall6` | Process exits | System call 1 on Linux i386 takes the first argument as the exit status. |
+| `21 21` | `21 21` | Each number pushed one value. |
+| `+` | `42` | Addition replaced the two values with their sum. |
+| `0 0 0 0 0 1` | `42 0 0 0 0 0 1` | We supplied five unused arguments and a call number. |
+| `syscall6` | Process exits | Linux i386 system call 1 used the first argument as the exit status. |
 
-Why are there five zeros for an operation with one argument? The word
-`syscall6` has a fixed interface. It takes six arguments followed by a
-call number. Removing a zero would make it take a value from below
-the part of the stack we prepared.
+The zeros matter to `syscall6`. It always takes six arguments followed
+by a call number, even when the kernel uses only one argument.
 
-Try changing one `21` to `22`. Predict the status before running it.
+Change one `21` to `22`. Predict the status before you run it.
 
 <details>
-<summary>Check the prediction</summary>
+<summary>Check the sum</summary>
 
-Addition leaves 43. The five zeros and the call number stay in place,
-so the shell reports `exit 43`.
+The first argument becomes 43. The shell prints `exit 43`.
 
 </details>
 
-On Linux the shell gets only the low eight bits of a normal exit
-status. For instance, 256 looks just like zero. Keep that in mind
-when we [test the C compiler](cc-program.md#one-byte-the-shell-cannot-see).
+The shell sees only the low eight bits of a normal exit status.
+A result of 256 looks like zero. We'll need a stronger test when
+we compare compilers.
 
 ## What has to stay true?
 
-An **invariant** is a fact that must still hold at a particular point,
-even if we change how we get there. We will follow three through the book.
+An **invariant** is a fact we rely on even as the implementation
+changes. We'll check three.
 
-- [The seed](seed.md) must preserve a whole Forth value across a word
-  call. Each value occupies 64 bits on a 32-bit processor.
-- [The library](library.md) can change how a word runs. Code that
-  already calls the old address must still get the promised stack effect.
-- [The compiler](load.md) can leave a branch destination blank while
-  parsing. Every branch that runs must reach the right instruction in
-  the finished file.
+- Each Forth stack item keeps all 64 bits on a 32-bit machine.
+- When the library replaces a word, calls to its old address still
+  have the promised effect on the stack.
+- The compiler can leave a jump unfinished while it reads the input.
+  The finished jump must land on the intended instruction.
 
-The [last chapter](tinycc.md) uses a different kind of evidence.
-It follows two build paths to the first point where their output
-files must agree. If you already know Forth, you can start with the
-[journey of 42](load.md#follow-42-from-text-to-exit-status) and come
-back to the word definitions as needed.
+Start with the first invariant. To avoid typing `21` twice, we'll
+[copy the value on the stack](seed.md).

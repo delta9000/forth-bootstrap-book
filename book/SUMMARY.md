@@ -17,12 +17,12 @@
 # The C compiler
 
 - [Run the compiler](load.md)
-- [From files to tokens](cc-input.md)
-- [Types and names](cc-types.md)
-- [Writing an i386 executable](cc-output.md)
-- [Expressions and values](cc-expressions.md)
-- [Statements and branches](cc-statements.md)
-- [From declarations to a running program](cc-program.md)
+- [From characters to tokens](cc-input.md)
+- [The two types in a return](cc-types.md)
+- [Parsing the expression](cc-expressions.md)
+- [Six bytes to load 42](cc-output.md)
+- [Finishing the return](cc-statements.md)
+- [From main to the shell](cc-program.md)
 
 # The bootstrap
 
