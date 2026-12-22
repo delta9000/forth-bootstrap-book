@@ -46,7 +46,7 @@ subtraction using `nand` and `+`.
 \
 \ Depends on forth/010-lib.fth: constant, variable, create, allot, s,,
 \ char, [lit], if,/then,, begin,/until,, swap, dup, over, nip, drop, >r, r>,
-\ +, -, /, *, >, !, @, c!, c,, write, die, native!, brk-alloc.
+\ +, -, /, *, >, !, @, ptr@, c!, c,, write, die, native!, brk-alloc.
 
 \ ----- The compiler's arithmetic in machine code -----
 \ 010-lib.fth builds - from nand and +, and the sign test 0< from the
@@ -420,8 +420,15 @@ buckets. It has to select the newest exact match **and** leave that
 entry's header in `LAST_FOUND`. Otherwise the interpreter could use
 the immediate flag of another word. To preserve order, `fh-index`
 visits new headers oldest first and inserts each at the front.
-A matching bucket alone proves little. Length and bytes still have
-to agree.
+
+There are two kinds of link here. A hash node has an eight-byte cell
+for the next node. A [dictionary header](reader.md#follow-the-links)
+uses a four-byte pointer. To follow that pointer, `fh-index` uses
+`ptr@`. It reads eight bytes where all eight are accessible and masks
+off the upper four, leaving a zero-extended address.
+
+Two different names can land in the same bucket. The length and
+every byte of the name still have to agree.
 
 The table assumes a successful allocation and enough room for all its
 entries. Its 2 MiB include the bucket array. `fh-insert` advances by
@@ -453,7 +460,7 @@ dup fh-buckets !  32768 + fh-pool !
   repeat, 2drop
   r> 4095 and ;
 : fh-insert  ( header -- )
-  dup 10 + over 9 + c@ fh-hash 8 * fh-buckets @ +
+  dup 6 + over 5 + c@ fh-hash 8 * fh-buckets @ +
   fh-pool @ fh-pos @ +
   over @ over !
   rot over 8 + !
@@ -461,17 +468,17 @@ dup fh-buckets !  32768 + fh-pool !
   16 fh-pos +! ;
 : fh-index  ( header -- )  \ every header newer than fh-latest, oldest first
   dup fh-latest @ = over 0= or if, drop exit, then,
-  dup @ fh-index fh-insert ;
+  dup ptr@ fh-index fh-insert ;
 : fh-find  ( c-addr u -- xt | 0 )
   fh-u ! fh-a !
   latest @ fh-latest @ <> if, latest @ fh-index  latest @ fh-latest ! then,
   fh-a @ fh-u @ fh-hash 8 * fh-buckets @ + @
   begin, dup while,
     dup 8 + @
-    dup 9 + c@ fh-u @ = if,
-      dup 10 + fh-a @ fh-u @ bytes-eq if,
+    dup 5 + c@ fh-u @ = if,
+      dup 6 + fh-a @ fh-u @ bytes-eq if,
         nip dup latest 16 + !                          \ LAST_FOUND
-        10 + fh-u @ + exit,
+        6 + fh-u @ + exit,
       then,
     then,
     drop @

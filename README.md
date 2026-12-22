@@ -4,7 +4,7 @@
 [Compare the two builds](book/tinycc.md) · [Contents](book/SUMMARY.md)
 
 How can you build a C compiler when you have none? Follow one value
-through a 1,191-byte i386 Forth, the library it loads, and a C compiler
+through a 1,020-byte i386 Forth, the library it loads, and a C compiler
 written in that Forth. Follow the same compiler into the build of
 TinyCC 0.9.26. The last chapter shows where this route first agrees
 with live-bootstrap's published bytes and what that comparison leaves open.
@@ -60,7 +60,8 @@ replays live-bootstrap or boots a kernel.
   the load list itself and the two pairs of jobs and drivers.
 - A fence marked `example=seed` or `example=library` runs as a named
   file. For `example=compiler` the checker compiles C, then runs the
-  result. It compares status and both output streams. Refusals must
+  result. It compares status and both output streams. Use `hex=` for
+  raw bytes such as the call in `twice`. Refusals must
   report the specified code and line and leave no output file.
   Selected ELF offsets are checked against the worked traces. Shell
   instructions and unmarked fragments are for the reader.

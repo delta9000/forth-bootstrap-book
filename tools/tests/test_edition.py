@@ -1,5 +1,6 @@
 """Exercise the publication boundary without running seed or generated code."""
 import contextlib
+import hashlib
 import importlib.util
 import io
 from pathlib import Path
@@ -83,6 +84,18 @@ class SourceContract(unittest.TestCase):
 
 
 class BuildComparison(unittest.TestCase):
+    def test_seed_size_and_pin_from_the_published_hex(self):
+        source = edition.tangle(edition.fences(edition.published_files()))[edition.SEED]
+        image = bytes.fromhex(re.sub(r"[;#].*", "", source.decode("ascii")))
+        size = len(image)
+        self.assertEqual(int.from_bytes(image[68:72], "little"), size)  # p_filesz
+        pin = (edition.SOURCE / "tests/pins/seed.sha256").read_text().split()
+        self.assertEqual(pin, [hashlib.sha256(image).hexdigest(), "seed-forth"])
+        for name in ("book.toml", "README.md", "book/start.md", "book/seed.md"):
+            self.assertIn(f"{size:,}-byte" if name != "book/seed.md" else f"{size:,} bytes",
+                          (edition.ROOT / name).read_text(), name)
+        self.assertIn(f"`{size} bytes`", (edition.BOOK / "start.md").read_text())
+
     def test_first_agreement_and_local_compiler_pins(self):
         chapter = (edition.BOOK / "tinycc.md").read_text()
         rows = re.findall(r"^\| `(tcc[\w-]*)` \| `([0-9a-f]{8})` \| `([0-9a-f]{8})` \|", chapter, re.M)
@@ -98,9 +111,16 @@ class ExecutedExamples(unittest.TestCase):
     def test_expectations_are_explicit(self):
         for tag in ("c example=compiler", "c example=compiler status=256",
                     "forth example=seed error=2 line=1", "sh example=seed status=0",
+                    "forth example=seed status=0 hex=0", "forth example=seed status=0 hex=gg",
                     "c example=compiler error=131", "forth example=library status=0 typo=1"):
             with self.assertRaises(ValueError, msg=tag):
                 list(tryit.examples([("sample", tag.split(), "source\n")]))
+
+    def test_call_bytes_in_the_trace_match_the_example(self):
+        chapter = (edition.BOOK / "compiler-loop.md").read_text()
+        shown = re.search(r"^first seven bytes +(.+)$", chapter, re.M)[1]
+        expected = re.search(r"example=seed status=0 hex=(\w+)", chapter)[1]
+        self.assertEqual(bytes.fromhex(shown), bytes.fromhex(expected))
 
     def test_losing_a_worked_trace_is_an_error(self):
         cases = list(tryit.examples(edition.fences(edition.published_files())))

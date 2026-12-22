@@ -275,12 +275,12 @@ token can run.
 
 | Byte offsets from the new header | Contents |
 |---|---|
-| 0–9 | Link, flags and name length |
-| 10–13 | The four bytes of `half` |
-| 14–21 | Make room for a cell and save the previous top |
-| 22–26 | `B8 15 00 00 00` loads the low half of 21 into `eax` |
-| 27–31 | `BA 00 00 00 00` loads the high half into `edx` |
-| 32–34 | `C2 04 00` returns |
+| 0–5 | Link, flags and name length |
+| 6–9 | The four bytes of `half` |
+| 10–17 | Make room for a cell and save the previous top |
+| 18–22 | `B8 15 00 00 00` loads the low half of 21 into `eax` |
+| 23–27 | `BA 00 00 00 00` loads the high half into `edx` |
+| 28–30 | `C2 04 00` returns |
 
 <details>
 <summary>Source for immediate words, constants, calls and characters</summary>
@@ -291,10 +291,10 @@ token can run.
 \ dict entry.  An immediate word executes at compile time even when STATE=1
 \ (inside : ... ;).  Mirrors the manual `01` flags byte on `;` in 000-seed.hex0.
 \
-\ Layout reminder: a dict entry is  link(8) flags(1) name-len(1) name(N) body.
+\ Layout reminder: a dict entry is  link(4) flags(1) name-len(1) name(N) body.
 \ The library defines latest as state 8 +. The cell there points to
-\ the newest header. Its flags byte follows the eight-byte link.
-: immediate  latest @ 8 + 1 swap c! ;
+\ the newest header. Its flags byte follows the four-byte link.
+: immediate  latest @ 4 + 1 swap c! ;
 
 \ ===== the push body: constant (and create / variable, further below) =====
 \ constant is defined early so branch-xt/0branch-xt can use it: the
@@ -368,16 +368,23 @@ token can run.
 
 ## Check the size
 
-Replace the job with `here 21 constant half here swap - die`. Predict
-its exit status, then change only the name from `half` to `answer`.
-Which bytes move?
+Run each of these jobs separately with the library. Predict the two
+exit statuses. Which bytes move when you change the name?
+
+```forth example=library status=31
+here 21 constant half here swap - die
+```
+
+```forth example=library status=33
+here 21 constant answer here swap - die
+```
 
 <details>
 <summary>Hint and answer</summary>
 
 The two reads of `here` bracket the definition. Subtraction after `swap`
-gives the second address minus the first. The result is 35 for `half`
-and 37 for `answer`. The extra name bytes shift the start of the code.
+gives the second address minus the first. The result is 31 for `half`
+and 33 for `answer`. The extra name bytes shift the start of the code.
 Its length stays 21 bytes. A later compiler can change that length
 while keeping the word's effect on the stack.
 

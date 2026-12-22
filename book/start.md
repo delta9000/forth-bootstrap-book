@@ -6,8 +6,9 @@ to define new operations. Use those operations to write a compiler.
 Then ask the compiler to build one that other people have built,
 and compare the results.
 
-Our first program, the **seed**, is 1,191 bytes of i386 machine code.
-It speaks a small dialect of Forth. Here is a complete file it can read.
+Our first program, the **seed**, is a 1,020-byte i386 executable,
+including its headers. It speaks a small dialect of Forth. Here is
+a complete file it can read.
 
 ```forth example=seed status=42
 21 21 + 0 0 0 0 0 1 syscall6
@@ -49,7 +50,7 @@ the bytes they describe.
 sha256sum -c tests/pins/seed.sha256
 ```
 
-The build reports `1191 bytes`. The second command should print
+The build reports `1020 bytes`. The second command should print
 `seed-forth: OK`. It compares the assembled file with the recorded
 digest. Even a one-byte change can leave the size alone.
 

@@ -160,27 +160,35 @@ own checks. Only eight of the 33 use the published TinyCC checksums.
 ## Reproduce a comparison
 
 Start in the pinned `forth-bootstrap/` checkout on x86-64 Linux with
-native IA32 support. The following steps also require Python 3 and
-`curl`. The fourth archive is builder-hex0, used to make the disk.
-These scripts recreate their own output directories under `build-out/`.
+Python 3 and `curl`. The fourth archive is builder-hex0, used to make
+the disk. These scripts recreate their own output directories under
+`build-out/`.
 
 ```sh
 git submodule update --init --recursive
 python3 tools/fetch-archives.py
-tinycc/build-first-tcc.sh
 ```
 
-Expect a 975,624-byte first compiler with the first digest prefix
-above. For the host replay, run `tests/tinycc/junction-check.sh`.
+**On the host.** With native IA32 support, run
+`tinycc/build-first-tcc.sh`. Expect a 975,624-byte first compiler with
+the first digest prefix above. For the host replay, run `tests/tinycc/junction-check.sh`.
 It needs working bubblewrap namespaces. Bash runs the extracted
 commands under Linux. This checks the transition to the published
 files without booting builder-hex0.
 
-For the full boot, use QEMU with writable `/dev/kvm` and room for a
-4 GiB guest. Run `tests/tinycc/one-boot-check.sh --probe` first to
-check prerequisites. Then run `tests/tinycc/one-boot-check.sh` and look
-for `one-boot-check: OK, 33 files`. A successful probe alone supplies
-no build evidence.
+**In one boot.** You can start here directly after fetching the
+archives. Allow room for a 4 GiB guest. With native IA32 support and
+writable `/dev/kvm`, run `tests/tinycc/one-boot-check.sh`. Otherwise,
+with both QEMU user and system emulation installed, run
+
+```sh
+I386_RUNNER=qemu-i386 QEMU_ACCEL=tcg tests/tinycc/one-boot-check.sh
+```
+
+The first setting runs i386 programs that prepare the disk on the
+host. The second runs the guest in software. Either way, look for
+`one-boot-check: OK, 33 files`. Adding `--probe` checks prerequisites
+without doing the build.
 
 These checks read live-bootstrap's published digests. They do not run
 MesCC again. The two routes share sources, build commands and a target.

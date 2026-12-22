@@ -41,7 +41,7 @@ comment on an instruction line gives its assembly spelling. Read
 `mov destination, source` as a copy into the destination.
 
 ```hex0 chunk=seed-dpush
-;; ----- dpush @ 0x183  push TOS onto the data stack in memory
+;; ----- dpush @ 0x165  push TOS onto the data stack in memory
 ;; edx:eax keeps its value, so this is all of dup; and after it a routine
 ;; loads a new TOS into edx:eax.  A compiled literal calls it too.
 83 EE 08                    ; sub esi, 8
@@ -52,7 +52,7 @@ C3                          ; ret
 ```
 
 Subtracting eight reserves space. The two stores copy both halves
-and leave `edx:eax` intact. To push a new number, the seed calls this
+and leave `edx:eax` intact. A compiled literal calls the
 same helper, then replaces `edx:eax` with the number. When the stack
 starts empty, that first save writes meaningless register contents.
 Those bytes never count as a Forth value. The seed checks neither
@@ -70,60 +70,60 @@ low byte. Both consume the value and address.
 ;; ===== The dictionary =====
 ;; 21 headers, each followed by its word's code, chained in file order.
 
-;; --- dup @ 0x199 --- header
-00 00 00 00 00 00 00 00     ; link  = 0 (end of chain)
+;; --- dup @ 0x17D --- header
+00 00 00 00                 ; link  = 0 (end of chain)
 00                          ; flags = 0
 03                          ; nlen  = 3
 64 75 70                    ; name  = "dup"
-;; ----- dup @ 0x1A6  ( a -- a a )
-E8 D8 FF FF FF              ; call dpush (rel32 = 0x183 - 0x1AB)
+;; ----- dup @ 0x186  ( a -- a a )
+E8 DA FF FF FF              ; call dpush (rel32 = 0x165 - 0x18B)
 C2 04 00                    ; ret 4
 
-;; --- drop @ 0x1AE --- header
-99 81 04 08 00 00 00 00     ; link  = 0x08048199 (dup)
+;; --- drop @ 0x18E --- header
+7D 81 04 08                 ; link  = 0x0804817D (dup)
 00                          ; flags = 0
 04                          ; nlen  = 4
 64 72 6F 70                 ; name  = "drop"
-;; ----- drop @ 0x1BC  ( a -- )
+;; ----- drop @ 0x198  ( a -- )
 ;; The second item becomes TOS.  esi points at it, so lodsd pops it half
-;; by half.  ! and c! and : end by jumping here.
+;; by half.  !, c!, >r and : end by jumping here.
 AD                          ; lodsd                         ; eax = the low half; esi += 4
 92                          ; xchg eax, edx                 ; park it in edx
 AD                          ; lodsd                         ; eax = the high half; esi += 4
 92                          ; xchg eax, edx                 ; eax = low, edx = high
 C2 04 00                    ; ret 4
 
-;; --- ! @ 0x1C3 --- header
-AE 81 04 08 00 00 00 00     ; link  = 0x080481AE (drop)
+;; --- ! @ 0x19F --- header
+8E 81 04 08                 ; link  = 0x0804818E (drop)
 00                          ; flags = 0
 01                          ; nlen  = 1
 21                          ; name  = "!"
-;; ----- store @ 0x1CE  ( v addr -- )  store the cell v at addr
+;; ----- store @ 0x1A6  ( v addr -- )  store the cell v at addr
 ;; esi points at v on the data stack: two movsd copy its 8 bytes to
 ;; [edi] and step esi past it, which pops it.
 97                          ; xchg eax, edi                 ; edi = addr
 A5                          ; movsd                         ; the low half
 A5                          ; movsd                         ; the high half
-EB E9                       ; jmp drop (rel8 = 0x1BC - 0x1D3) ; the item under v becomes TOS
+EB ED                       ; jmp drop (rel8 = 0x198 - 0x1AB) ; the item under v becomes TOS
 
-;; --- c! @ 0x1D3 --- header
-C3 81 04 08 00 00 00 00     ; link  = 0x080481C3 (!)
+;; --- c! @ 0x1AB --- header
+9F 81 04 08                 ; link  = 0x0804819F (!)
 00                          ; flags = 0
 02                          ; nlen  = 2
 63 21                       ; name  = "c!"
-;; ----- cstore @ 0x1DF  ( b addr -- )  store the lowest byte of b at addr
+;; ----- cstore @ 0x1B3  ( b addr -- )  store the lowest byte of b at addr
 97                          ; xchg eax, edi                 ; edi = addr
 AD                          ; lodsd                         ; pop b's low half
 AA                          ; stosb                         ; store its lowest byte, one byte only
 AD                          ; lodsd                         ; pop b's high half, unused
-EB D7                       ; jmp drop (rel8 = 0x1BC - 0x1E5) ; the item under b becomes TOS
+EB DF                       ; jmp drop (rel8 = 0x198 - 0x1B9) ; the item under b becomes TOS
 
-;; --- swap @ 0x1E5 --- header
-D3 81 04 08 00 00 00 00     ; link  = 0x080481D3 (c!)
+;; --- swap @ 0x1B9 --- header
+AB 81 04 08                 ; link  = 0x080481AB (c!)
 00                          ; flags = 0
 04                          ; nlen  = 4
 73 77 61 70                 ; name  = "swap"
-;; ----- swap @ 0x1F3  ( a b -- b a )
+;; ----- swap @ 0x1C3  ( a b -- b a )
 87 06                       ; xchg eax, [esi]
 87 56 04                    ; xchg edx, [esi+4]
 C2 04 00                    ; ret 4
@@ -170,29 +170,33 @@ of the low half, most significant first. Doubling a remainder and
 adding one bit gives less than twice the divisor, so one subtraction at
 most restores the bound. That decision supplies one quotient bit per step.
 
+Could the shift lose a bit? After the first step the seed has read
+33 bits of the dividend. After the last it has read 64. The running
+remainder never exceeds the part read so far, even just before the
+subtraction. Both halves together have enough room.
+
 `0=` considers both halves. It produces a cell of all ones for zero
 and a cell of all zeros for any other input. `nand` works a bit at a
 time, returning a zero bit wherever both input bits are one and a one
 bit everywhere else.
 
 ```hex0 chunk=seed-arithmetic
-;; --- + @ 0x255 --- header
-41 82 04 08 00 00 00 00     ; link  = 0x08048241 (c@)
+;; --- + @ 0x20F --- header
+00 82 04 08                 ; link  = 0x08048200 (c@)
 00                          ; flags = 0
 01                          ; nlen  = 1
 2B                          ; name  = "+"
-;; ----- plus @ 0x260  ( a b -- a+b )  modulo 2^64
+;; ----- plus @ 0x216  ( a b -- a+b )  modulo 2^64
 03 06                       ; add eax, [esi]
 13 56 04                    ; adc edx, [esi+4]              ; with the carry out of the low halves
-83 C6 08                    ; add esi, 8
-C2 04 00                    ; ret 4
+EB 18                       ; jmp star.consume (rel8 = 0x235 - 0x21D)
 
-;; --- * @ 0x26B --- header
-55 82 04 08 00 00 00 00     ; link  = 0x08048255 (+)
+;; --- * @ 0x21D --- header
+0F 82 04 08                 ; link  = 0x0804820F (+)
 00                          ; flags = 0
 01                          ; nlen  = 1
 2A                          ; name  = "*"
-;; ----- star @ 0x276  ( a b -- a*b )  the low 64 bits of the product
+;; ----- star @ 0x224  ( a b -- a*b )  the low 64 bits of the product
 ;; With a = aH:aL in memory and b = bH:bL in edx:eax, the low half of the
 ;; result is the low word of aL*bL, and the high half is the high word of
 ;; aL*bL plus the low words of aL*bH and aH*bL.  aH*bH lies above bit 64.
@@ -203,24 +207,26 @@ C2 04 00                    ; ret 4
 01 D3                       ; add ebx, edx                  ; the two cross products
 F7 E1                       ; mul ecx                       ; edx:eax = bL * aL, 64 bits
 01 DA                       ; add edx, ebx
+;; .consume:
+;; +, *, / and nand all consume the second cell and leave the result on top.
 83 C6 08                    ; add esi, 8
 C2 04 00                    ; ret 4
 
-;; --- / @ 0x28D --- header
-6B 82 04 08 00 00 00 00     ; link  = 0x0804826B (*)
+;; --- / @ 0x23B --- header
+1D 82 04 08                 ; link  = 0x0804821D (*)
 00                          ; flags = 0
 01                          ; nlen  = 1
 2F                          ; name  = "/"
-;; ----- slash @ 0x298  ( a b -- q )  unsigned 64-bit a / b, truncated
+;; ----- slash @ 0x242  ( a b -- q )  unsigned 64-bit a / b, truncated
 ;; The dividend a = aH:aL is in memory and the divisor b in edx:eax.
 ;; Dividing by 0 faults in the div instruction below.
 ;;
 ;; A divisor below 2^32 is the common case, and two div instructions do
 ;; it, as in long division with 32-bit digits: aH / b gives the quotient's
 ;; high half, and its remainder is the high part of the second dividend.
-89 C1                       ; mov ecx, eax                  ; ecx = the divisor's low half
+91                          ; xchg eax, ecx                 ; ecx = the divisor's low half
 85 D2                       ; test edx, edx
-75 12                       ; jnz .wide (rel8 = 0x2B0 - 0x29E) ; the divisor is 2^32 or more
+75 0E                       ; jnz .wide (rel8 = 0x255 - 0x247) ; the divisor is 2^32 or more
 8B 46 04                    ; mov eax, [esi+4]              ; edx:eax = 0:aH
 F7 F1                       ; div ecx                       ; eax = the quotient's high half, edx = remainder
 93                          ; xchg eax, ebx                 ; ebx = the quotient's high half
@@ -228,8 +234,7 @@ F7 F1                       ; div ecx                       ; eax = the quotient
 F7 F1                       ; div ecx                       ; eax = the quotient's low half
 ;; .done:
 89 DA                       ; mov edx, ebx                  ; edx:eax = the quotient
-83 C6 08                    ; add esi, 8
-C2 04 00                    ; ret 4
+EB E0                       ; jmp star.consume (rel8 = 0x235 - 0x255)
 ;; .wide:
 ;; A divisor of 2^32 or more: the quotient is below 2^32, so 32 steps of
 ;; shift and subtract find it.  ebp:ecx is the divisor and edx:ebx the
@@ -245,42 +250,42 @@ C2 04 00                    ; ret 4
 ;; .step:
 01 C0                       ; add eax, eax                  ; the top bit of eax goes into the carry,
 11 DB                       ; adc ebx, ebx                  ;   from there into the remainder,
-11 D2                       ; adc edx, edx                  ;   whose top bit goes into the carry
-72 0A                       ; jc .subtract (rel8 = 0x2CE - 0x2C4) ; 2^64 or more: above any divisor
+11 D2                       ; adc edx, edx                  ;   then into its high half
+;; After k shifts the partial dividend has at most 32+k bits. Subtraction
+;; only reduces it. With k <= 32 the shifted remainder always fits.
 39 EA                       ; cmp edx, ebp                  ; compare the high halves, unsigned
-72 0B                       ; jb .keep (rel8 = 0x2D3 - 0x2C8)
-77 04                       ; ja .subtract (rel8 = 0x2CE - 0x2CA)
+72 0B                       ; jb .keep (rel8 = 0x276 - 0x26B)
+77 04                       ; ja .subtract (rel8 = 0x271 - 0x26D)
 39 CB                       ; cmp ebx, ecx                  ; equal: the low halves decide
-72 05                       ; jb .keep (rel8 = 0x2D3 - 0x2CE)
+72 05                       ; jb .keep (rel8 = 0x276 - 0x271)
 ;; .subtract:
 29 CB                       ; sub ebx, ecx                  ; remainder -= divisor, modulo 2^64
 19 EA                       ; sbb edx, ebp
 40                          ; inc eax                       ; the quotient's bit is 1
 ;; .keep:
 4F                          ; dec edi
-75 E6                       ; jnz .step (rel8 = 0x2BC - 0x2D6)
+75 E8                       ; jnz .step (rel8 = 0x261 - 0x279)
 31 DB                       ; xor ebx, ebx                  ; the quotient's high half is 0
-EB CE                       ; jmp .done (rel8 = 0x2A8 - 0x2DA)
+EB D4                       ; jmp .done (rel8 = 0x251 - 0x27D)
 
-;; --- nand @ 0x2DA --- header
-8D 82 04 08 00 00 00 00     ; link  = 0x0804828D (/)
+;; --- nand @ 0x27D --- header
+3B 82 04 08                 ; link  = 0x0804823B (/)
 00                          ; flags = 0
 04                          ; nlen  = 4
 6E 61 6E 64                 ; name  = "nand"
-;; ----- nand @ 0x2E8  ( a b -- ~(a&b) )
+;; ----- nand @ 0x287  ( a b -- ~(a&b) )
 23 06                       ; and eax, [esi]
 23 56 04                    ; and edx, [esi+4]
 F7 D0                       ; not eax
 F7 D2                       ; not edx
-83 C6 08                    ; add esi, 8
-C2 04 00                    ; ret 4
+EB A3                       ; jmp star.consume (rel8 = 0x235 - 0x292)
 
-;; --- 0= @ 0x2F7 --- header
-DA 82 04 08 00 00 00 00     ; link  = 0x080482DA (nand)
+;; --- 0= @ 0x292 --- header
+7D 82 04 08                 ; link  = 0x0804827D (nand)
 00                          ; flags = 0
 02                          ; nlen  = 2
 30 3D                       ; name  = "0="
-;; ----- zero_equal @ 0x303  ( n -- f )  all 64 bits set if n is 0, else 0
+;; ----- zero_equal @ 0x29A  ( n -- f )  all 64 bits set if n is 0, else 0
 09 D0                       ; or eax, edx                   ; 0 only if both halves are 0
 83 F8 01                    ; cmp eax, 1                    ; borrows only from 0
 19 C0                       ; sbb eax, eax                  ; eax = -1 after a borrow, else 0
@@ -325,12 +330,12 @@ Use `@` to read a whole cell from the address on top of the stack.
 result with zeros.
 
 ```hex0 chunk=seed-return
-;; --- >r @ 0x1FB --- header
-E5 81 04 08 00 00 00 00     ; link  = 0x080481E5 (swap)
+;; --- >r @ 0x1CB --- header
+B9 81 04 08                 ; link  = 0x080481B9 (swap)
 00                          ; flags = 0
 02                          ; nlen  = 2
 3E 72                       ; name  = ">r"
-;; ----- to_r @ 0x207  ( n -- ; R: -- n )  move n to the return stack
+;; ----- to_r @ 0x1D3  ( n -- ; R: -- n )  move n to the return stack
 ;; n goes underneath this word's own return cell, so that the caller finds
 ;; n on top of the return stack afterwards.
 5B                          ; pop ebx                       ; the return address
@@ -339,20 +344,16 @@ E5 81 04 08 00 00 00 00     ; link  = 0x080481E5 (swap)
 50                          ; push eax                      ;   so the low half is at the lower address
 51                          ; push ecx                      ; the return cell again
 53                          ; push ebx
-AD                          ; lodsd                         ; drop n from the data stack
-92                          ; xchg eax, edx
-AD                          ; lodsd
-92                          ; xchg eax, edx
-C2 04 00                    ; ret 4
+EB BD                       ; jmp drop (rel8 = 0x198 - 0x1DB) ; finish popping n
 
-;; --- r> @ 0x214 --- header
-FB 81 04 08 00 00 00 00     ; link  = 0x080481FB (>r)
+;; --- r> @ 0x1DB --- header
+CB 81 04 08                 ; link  = 0x080481CB (>r)
 00                          ; flags = 0
 02                          ; nlen  = 2
 72 3E                       ; name  = "r>"
-;; ----- r_from @ 0x220  ( -- n ; R: n -- )  take n back from the return stack
+;; ----- r_from @ 0x1E3  ( -- n ; R: n -- )  take n back from the return stack
 ;; n is the cell underneath this word's own return cell.
-E8 5E FF FF FF              ; call dpush (rel32 = 0x183 - 0x225)
+E8 7D FF FF FF              ; call dpush (rel32 = 0x165 - 0x1E8)
 5B                          ; pop ebx                       ; the return address
 59                          ; pop ecx                       ; and its high half, 0
 58                          ; pop eax                       ; n's low half
@@ -361,24 +362,24 @@ E8 5E FF FF FF              ; call dpush (rel32 = 0x183 - 0x225)
 53                          ; push ebx
 C2 04 00                    ; ret 4
 
-;; --- @ @ 0x22E --- header
-14 82 04 08 00 00 00 00     ; link  = 0x08048214 (r>)
+;; --- @ @ 0x1F1 --- header
+DB 81 04 08                 ; link  = 0x080481DB (r>)
 00                          ; flags = 0
 01                          ; nlen  = 1
 40                          ; name  = "@"
-;; ----- fetch @ 0x239  ( addr -- v )  the cell at addr
+;; ----- fetch @ 0x1F8  ( addr -- v )  the cell at addr
 8B 50 04                    ; mov edx, [eax+4]              ; the high half first: eax is the address
 8B 00                       ; mov eax, [eax]
 C2 04 00                    ; ret 4
 
-;; --- c@ @ 0x241 --- header
-2E 82 04 08 00 00 00 00     ; link  = 0x0804822E (@)
+;; --- c@ @ 0x200 --- header
+F1 81 04 08                 ; link  = 0x080481F1 (@)
 00                          ; flags = 0
 02                          ; nlen  = 2
 63 40                       ; name  = "c@"
-;; ----- cfetch @ 0x24D  ( addr -- b )  the byte at addr, zero-extended
+;; ----- cfetch @ 0x208  ( addr -- b )  the byte at addr, zero-extended
 0F B6 00                    ; movzx eax, byte [eax]         ; reads one byte only
-31 D2                       ; xor edx, edx
+99                          ; cdq                           ; a byte has its sign bit clear in eax
 C2 04 00                    ; ret 4
 
 ```
@@ -395,6 +396,11 @@ of the same byte in memory. The prefix `0x` means hexadecimal. Entry bytes
 `5B 80 04 08` encode `0x0804805B`, so execution starts at offset
 `0x5B`, or 91. The first 84 bytes are headers, followed by seven bytes
 that handle a missing file.
+
+The complete file fits in one KiB. Count 84 bytes for the two ELF
+headers, 183 for the 21 dictionary headers and 753 for instructions.
+The 1,020 bytes cover the Forth executable. The kernel that loads it
+and the Forth files it reads are separate inputs.
 
 <details>
 <summary>Source for the file and program headers</summary>
@@ -433,7 +439,7 @@ that handle a missing file.
 00 00 00 00                 ; p_offset = 0
 00 80 04 08                 ; p_vaddr = 0x08048000
 00 80 04 08                 ; p_paddr = 0x08048000
-A7 04 00 00                 ; p_filesz = 1191 (the whole file)
+FC 03 00 00                 ; p_filesz = 1020 (the whole file)
 00 00 00 02                 ; p_memsz = 0x02000000 (32 MiB: the file, the data stack, the sysvar page and the dictionary)
 07 00 00 00                 ; p_flags = R|W|X
 00 10 00 00                 ; p_align = 0x1000
@@ -450,7 +456,7 @@ code must be writable while the seed builds it and executable when a
 word runs.
 
 Linux maps the full 32 MiB segment. The builder-hex0 kernel copies
-only the file's 1,191 bytes into zeroed memory. Its **break**, the
+only the file's 1,020 bytes into zeroed memory. Its **break**, the
 address up to which it saves a process's memory, begins inside the
 space reserved for definitions. Growing the break clears the added
 region. Doing that late could erase live words. The seed queries
@@ -496,16 +502,16 @@ A3 28 90 05 08              ; mov [ARGV], eax               ; a low half: zero-e
 72 D5                       ; jb no_file (rel8 = 0x54 - 0x7F) ; no FILE argument
 8B 5C 24 08                 ; mov ebx, [esp+8]              ; argv[1]: the path
 31 C9                       ; xor ecx, ecx                  ; flags 0: read only
-31 D2                       ; xor edx, edx                  ; mode 0
 6A 05                       ; push 5
 58                          ; pop eax                       ; eax = 5: open
+99                          ; cdq                           ; edx = 0: mode
 CD 80                       ; int 0x80
 85 C0                       ; test eax, eax
-78 C4                       ; js no_file (rel8 = 0x54 - 0x90) ; negative: Linux's errno, builder-hex0's -1
-A3 20 90 05 08              ; mov [INPUT], eax              ; the descriptor key reads
-BE 00 90 05 08              ; mov esi, 0x08059000           ; the data stack is empty
-C7 05 10 90 05 08 00 A0 05 08 ; mov dword [HERE], 0x0805A000
-C7 05 08 90 05 08 62 84 04 08 ; mov dword [LATEST], 0x08048462 (: header) ; the last header in this file
+78 C5                       ; js no_file (rel8 = 0x54 - 0x8F) ; negative: Linux's errno, builder-hex0's -1
+BE 00 90 05 08              ; mov esi, STATE                ; the data stack is empty
+89 46 20                    ; mov [esi+32], eax             ; INPUT = the descriptor key reads
+C7 46 10 00 A0 05 08        ; mov dword [esi+16], 0x0805A000 ; initial HERE
+C7 05 08 90 05 08 C4 83 04 08 ; mov dword [LATEST], 0x080483C4 (: header) ; the last header in this file
 ;; and into the outer loop.
 
 ```
@@ -617,12 +623,12 @@ block, including comments and blank lines. The source preamble follows.
 ;;
 ;; ===== A dictionary header =====
 ;;
-;;   link   8 bytes: the previous header's address as a cell; 0 ends the chain
+;;   link   4 bytes: an i386 pointer to the previous header; 0 ends the chain
 ;;   flags  1 byte: bit 0 is IMMEDIATE
 ;;   nlen   1 byte: the length of the name
 ;;   name   nlen bytes
 ;; and the word's code follows at once, so its execution token (xt) is the
-;; header's address + 10 + nlen.
+;; header's address + 6 + nlen.  Each link is an i386 pointer.
 
 ```
 

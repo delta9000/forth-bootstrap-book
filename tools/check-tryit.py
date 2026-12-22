@@ -21,7 +21,7 @@ def examples(blocks):
         if {"seed": "forth", "library": "forth", "compiler": "c"}.get(kind) != lang:
             raise ValueError(f"{where}: unknown example or language {info}")
         metadata = " ".join(args)
-        if not (re.fullmatch(r"status=\d+( output=\S+)?", metadata)
+        if not (re.fullmatch(r"status=\d+( (output=\S+|hex=(?:[0-9a-fA-F]{2})+))?", metadata)
                 or kind == "compiler" and re.fullmatch(r"error=[1-9]\d* line=[1-9]\d*", metadata)):
             raise ValueError(f"{where}: invalid example expectations {metadata}")
         expect = dict(item.split("=", 1) for item in args)
@@ -59,8 +59,9 @@ def check_example(where, kind, body, expect, runner):
             command = [*runner, program]
         else:
             command.append(job)
-        run(command, status=int(expect["status"]),
-            out=expect.get("output", "").replace(r"\n", "\n").encode())
+        out = (bytes.fromhex(expect["hex"]) if "hex" in expect
+               else expect.get("output", "").replace(r"\n", "\n").encode())
+        run(command, status=int(expect["status"]), out=out)
 
 
 def check_trace(page, image):
@@ -87,8 +88,8 @@ def required_cases(cases):
     required = Counter(
         (page + ".md", kind, "status")
         for kind, pages in (
-            ("seed", ["start", "seed", "reader", "compiler-loop", "compiler-loop"]),
-            ("library", ["library", "control", "arena"]),
+            ("seed", ["start", "seed", "reader", "compiler-loop", "compiler-loop", "compiler-loop"]),
+            ("library", ["library", "library", "library", "control", "arena"]),
             ("compiler", ["load", "cc-input", "cc-types"]),
         ) for page in pages
     )
