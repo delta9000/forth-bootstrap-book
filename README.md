@@ -15,6 +15,11 @@ the full listings closed. Try each prediction before opening its answer.
 The short Forth excerpts show the decisions behind the examples. The
 full listings let you reconstruct the files that made them.
 
+In the HTML book, choose **Step through** to predict the next move
+in the [return stack](book/seed.md#a-return-address-has-a-high-half-too)
+and [execute](book/library.md#where-should-execute-return) examples.
+The complete tables also work on paper and with JavaScript disabled.
+
 This edition follows the exact [forth-bootstrap](forth-bootstrap)
 commit recorded by the submodule. The
 [previous edition](https://github.com/delta9000/forth-bootstrap-book/tree/cf362a1fb49f7d119d10e33abe91a1469d00ff18)

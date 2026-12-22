@@ -129,6 +129,26 @@ class BuildComparison(unittest.TestCase):
                 self.assertLessEqual(int(last), len(lines))
                 self.assertEqual(body, "".join(lines[int(first) - 1:int(last)]), name)
 
+    def test_tinycc_startup_wrapper(self):
+        chapter = (edition.BOOK / "tinycc.md").read_text()
+        wrapper = (edition.SOURCE / "tinycc/mes-libc-native.c").read_bytes()
+        shown = re.search(r"```c\n(.*?)\n```", chapter, re.S)[1]
+        self.assertEqual((shown + "\n").encode(), b"".join(wrapper.splitlines(keepends=True)[-7:]))
+
+    def test_destinations_of_the_two_calls_to_main(self):
+        chapter = (edition.BOOK / "tinycc.md").read_text()
+        # The host builds are checked separately. Decode the bytes in the table.
+        start = int(re.search(r"Call at `(0x[0-9a-f]+)`", chapter)[1], 16)
+        self.assertEqual(start, 0x90)
+        calls = re.findall(r" bytes \| `(e8(?: [0-9a-f]{2}){4})` \|", chapter)
+        self.assertEqual(len(calls), 2)
+        for call, target in zip(calls, (0xc0, 0x10bf)):
+            raw = bytes.fromhex(call)
+            distance = int.from_bytes(raw[1:], "little", signed=True)
+            self.assertEqual(start + len(raw) + distance, target)
+            self.assertIn(hex(target), chapter)
+        self.assertIn(f"Expect `{calls[1]}`", chapter)
+
     def test_first_agreement_and_local_compiler_pins(self):
         chapter = (edition.BOOK / "tinycc.md").read_text()
         rows = re.findall(r"^\| `(tcc[\w-]*)` \| `([0-9a-f]{8})` \| `([0-9a-f]{8})` \|", chapter, re.M)
@@ -148,6 +168,22 @@ class ExecutedExamples(unittest.TestCase):
                     "c example=compiler error=131", "forth example=library status=0 typo=1"):
             with self.assertRaises(ValueError, msg=tag):
                 list(tryit.examples([("sample", tag.split(), "source\n")]))
+
+    def test_return_stack_diagrams(self):
+        def trace(page):
+            text = (edition.BOOK / page).read_text()
+            table = text.split('<div class="stack-trace">', 1)[1].split('</div>', 1)[0]
+            rows = re.findall(r"^\| .*? \| (.*?) \| (.*?) \|$", table, re.M)[1:]
+            return [(data.strip("*`"), ret.replace("`", "").replace("*", "")) for data, ret in rows]
+
+        # The two calls to >r must preserve R and their own temporary return T.
+        def to_return_stack(value):
+            return [(value, "R"), (value, "R T"), ("—", f"R {value} T"), ("—", f"R {value}")]
+
+        self.assertEqual(trace("seed.md"), to_return_stack("21") + [
+            ("—", "R 21 U"), ("21", "R U"), ("21", "R"), ("21", "—")])
+        self.assertEqual(trace("library.md"), to_return_stack("xt") + [
+            ("—", "R"), ("21", "R"), ("21", "—")])
 
     def test_call_bytes_in_the_trace_match_the_example(self):
         chapter = (edition.BOOK / "compiler-loop.md").read_text()

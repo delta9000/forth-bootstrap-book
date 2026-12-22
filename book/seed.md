@@ -271,29 +271,45 @@ C2 04 00                    ; ret 4
 
 ## A return address has a high half too
 
-The processor has a separate **return stack** at `esp`. A `call`
-saves the address of the next instruction there. A `ret` takes it
-back to resume the caller. Helpers like `dpush` use this pair.
+When `dup` calls `dpush`, the processor saves the address of the
+instruction after the `call` on a separate **return stack** at
+`esp`. The helper's `ret` takes that address off the stack and
+resumes `dup` there.
 
-Forth needs to move return addresses between stacks as whole cells.
-Before calling a word, the caller pushes four zero bytes. The
-`call` puts the four-byte return address below them in memory,
-completing the cell. The word returns with `ret 4`, which takes
-the address and discards **four more bytes**.
+Forth moves return addresses between stacks as whole cells. Before
+calling a Forth word, the caller pushes four zero bytes. The `call`
+adds the four-byte return address, completing the cell. The word's
+`ret 4` takes that address and discards **four more bytes**, the
+zero high half. So `ret 4` consumes exactly one cell.
 
 The word `>r` moves a cell from the data stack to the return stack.
-To save 21, it must put the 21 **under its own return address**.
-Call that address `B` and the caller's return address `A`.
+`r>` moves one back. Suppose our word starts with 21 on the data
+stack, runs `>r r>` and returns. Let `R` be the address where our
+caller resumes. Each inner call saves a temporary address inside
+our word, `T` after the call to `>r` and `U` after the call to `r>`.
 
-| Moment | Return stack, top at right |
-|---|---|
-| Upon entering `>r` | `A B` |
-| After setting `B` aside in registers | `A` |
-| After moving 21 and putting `B` back | `A 21 B` |
-| Back in the caller | `A 21` |
+Read each row with the top of each stack on the right. The bold
+cell is the value we're saving. A dash means no cells from this
+trace. Before each return, predict which instruction runs next.
 
-The caller uses `r>` to move 21 back before returning. Otherwise
-`ret 4` tries to run code at address 21.
+<div class="stack-trace">
+
+| After | Data stack | Return stack |
+|---|---|---|
+| Our word starts | **`21`** | `R` |
+| The call to `>r` saves `T` | **`21`** | `R` `T` |
+| `>r` moves 21 under `T` | — | `R` **`21`** `T` |
+| `>r` returns to `T` | — | `R` **`21`** |
+| The call to `r>` saves `U` | — | `R` **`21`** `U` |
+| `r>` takes 21 from under `U` | **`21`** | `R` `U` |
+| `r>` returns to `U` | **`21`** | `R` |
+| Our word returns to `R` | **`21`** | — |
+
+</div>
+
+Both words briefly set their own return address aside in registers
+and put it back on top. That leaves `R` untouched. Skip `r>` and
+our word's final `ret 4` tries to run code at address 21.
 
 <details>
 <summary>Source for the return stack and fetching cells and bytes</summary>

@@ -75,9 +75,54 @@
         code.parentElement.before(caption);
     });
 
-    // The concatenated print edition needs no per-chapter navigation.
+    // The concatenated print edition needs neither controls nor navigation.
     const titles = main.querySelectorAll(":scope > h1");
     if (titles.length !== 1) return;
+
+    // Read the stack diagrams from the published tables. Future actions stay
+    // visible so the reader can predict both stacks before revealing a row.
+    main.querySelectorAll(".stack-trace").forEach(trace => {
+        const rows = Array.from(trace.querySelectorAll("tbody tr"));
+        if (!rows.length) return;
+        const controls = document.createElement("div");
+        controls.className = "trace-controls";
+        const step = document.createElement("button");
+        const all = document.createElement("button");
+        const status = document.createElement("span");
+        status.setAttribute("role", "status");
+        step.type = all.type = "button";
+        step.textContent = "Step through";
+        all.textContent = "Show all";
+        all.hidden = true;
+        controls.append(step, all, status);
+        trace.prepend(controls);
+
+        let current = -1;
+        function show(index) {
+            current = index;
+            rows.forEach((row, i) => {
+                row.classList.toggle("trace-current", i === index);
+                row.classList.toggle("trace-pending", index >= 0 && i > index);
+            });
+            all.hidden = index < 0;
+            step.textContent = index < 0 ? "Step through" :
+                index === rows.length - 1 ? "Start again" : "Next step";
+            if (index < 0) {
+                status.textContent = "";
+                return;
+            }
+            const [action, data, ret] = Array.from(rows[index].cells,
+                cell => cell.textContent.trim().replace(/^—$/, "empty"));
+            status.textContent = `Step ${index + 1} of ${rows.length}. `;
+            const detail = document.createElement("span");
+            detail.className = "trace-announcement";
+            detail.textContent = `${action}. Data stack ${data}. Return stack ${ret}.`;
+            status.append(detail);
+        }
+        step.addEventListener("click", () => show((current + 1) % rows.length));
+        all.addEventListener("click", () => { show(-1); step.focus(); });
+    });
+
     const sections = Array.from(main.querySelectorAll("h2[id]"));
     if (sections.length < 2) return;
     const nav = document.createElement("nav");

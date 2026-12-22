@@ -1,9 +1,9 @@
 # Run the compiler
 
-We can now use the seed to translate the C program from
-[the opening chapter](start.md). The compiler itself is a set of
-Forth definitions. The library reads them in the same run that
-produces our executable.
+The job that ran `choose` printed `Hi`. This job writes a file.
+Give it the C program from [the opening chapter](start.md).
+We'll measure the executable, then run it to see how 42 reaches
+the shell.
 
 ```c example=compiler status=42
 int main(void) { return 42; }
@@ -30,9 +30,11 @@ printf '%s\n' 'int main(void) { return 42; }' > "$work/answer.c"
 )
 ```
 
-Expect `226` and `exit 42`. **Two programs ran.** The compiler exited
+Expect `226` and `exit 42`. **Two programs ran.** First the seed
+ran the compiler, a set of Forth definitions. The compiler exited
 with status zero after writing a 226-byte ELF file, an executable
-Linux can load. The new program exited with status 42.
+Linux can load. Its 8 MiB [arena](arena.md#reserving-space-for-the-compiler)
+stayed in the compiler process. The new program exited with status 42.
 
 If you see `cc: line`, the compiler stopped first. Its line number
 counts through the preprocessed input, including inserted files.

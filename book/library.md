@@ -2,7 +2,7 @@
 
 The library splits lookup and execution between two words. Tick
 (`'`) looks up the next name and leaves its code address, the
-[execution token](reader.md#follow-the-links) (xt), on the stack.
+[execution token](reader.md#follow-the-links) (`xt`), on the stack.
 `execute` takes that address and runs the word.
 
 Try this with [`twice`](compiler-loop.md). The line `21 constant half`
@@ -22,49 +22,67 @@ exit status 42.
 
 ## Where should execute return?
 
-Call the interpreter's return address R. Suppose we left the body
-of `execute` empty. Its `ret 4` would take us straight back to R,
-leaving `twice` to double an address.
+At the start of `execute` we have two addresses.
 
-Work backward from two returns. The first must start `half`. The
-second must return from `half` to R. Replacing R with the xt would
-lose our way back. We need **R underneath the xt**.
+- The data stack holds `xt`, the address of the first instruction in `half`.
+- The return stack holds `R`, where the interpreter resumes to
+  read the next word, `twice`.
 
-Draw both stacks just before the first return. Fill the gap in
+An empty definition of `execute` still ends in `ret 4`. It takes
+`R` straight away, leaving `twice` to double the address of `half`.
+
+Work backward from the two returns we want. The return from
+`execute` must take `xt` to start `half`. The return from `half`
+must take `R` to resume the interpreter. Each return consumes
+one cell, so we need **`R` underneath `xt`**.
+
+Draw both stacks just before `execute` returns. Fill the gap in
 `: execute ___ ;` with one word.
 
 <details>
 <summary>Hint about the two stacks</summary>
 
-The xt is on the data stack. With the top at the right, the return
-stack must change from `R` to `R xt`. Recall how we
-[saved 21 across a call](seed.md#a-return-address-has-a-high-half-too).
-This time the cell we save is an address.
+Recall how we [saved 21 across a call](seed.md#a-return-address-has-a-high-half-too).
+This time we move `xt` from the data stack and leave `R` in place.
 
 </details>
 
-In `: execute >r ;`, `>r` moves the xt to the return stack. Read
-each stack with the top at the right. Older cells are omitted.
+The definition is `: execute >r ;`. As before, the call to `>r`
+saves a temporary address `T`. Here `T` points to the `ret 4` at
+the end of `execute`.
+
+Follow the bold cell, `xt`. The top of each stack is on the right.
+A dash means no cells from this trace.
+
+<div class="stack-trace">
 
 | After | Data stack | Return stack |
 |---|---|---|
-| Entering `execute` | xt of `half` | R |
-| `>r` has returned to `execute` | empty | R, xt of `half` |
-| `ret 4` transfers control to `half` | empty | R |
-| `half` pushes its value and returns | 21 | empty |
+| `execute` starts | **`xt`** | `R` |
+| The call to `>r` saves `T` | **`xt`** | `R` `T` |
+| `>r` moves `xt` under `T` | — | `R` **`xt`** `T` |
+| `>r` returns to `T` | — | `R` **`xt`** |
+| `execute` returns to `xt` and starts `half` | — | `R` |
+| `half` pushes 21 | `21` | `R` |
+| `half` returns to `R` | `21` | — |
 
-Each address takes a whole cell. Tick returns zero for a missing
-name, and `execute` would jump there.
+</div>
 
-Replace the last line with `half ' twice execute die`. What's on
-each stack as `twice` starts?
+The interpreter resumes with 21 ready for `twice`. This depends
+on a successful lookup. Tick gives zero for a missing name, and
+`execute` would jump to address zero.
+
+Replace the last line with `half ' twice execute die`. Predict
+what's on each stack as `twice` starts.
 
 <details>
 <summary>Trace the two addresses</summary>
 
-Only the xt of `twice` moves above R. The first return uses that
-xt, so `twice` starts with 21 on the data stack and R on the return
-stack. It doubles 21 and returns to R. The status is still 42.
+Here `xt` is the code address of `twice`. The data stack starts
+as `21 xt`. Only `xt` moves above `R`. The first return takes
+`xt`, so `twice` starts with `21` on the data stack and `R` on the
+return stack. It doubles 21 and returns to `R`. The interpreter
+reads `die`, and the exit status is still 42.
 
 </details>
 

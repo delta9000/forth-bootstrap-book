@@ -1,9 +1,9 @@
 # Faster words and bounded storage
 
-Keep [`choose`](control.md) exactly as we wrote it. This time load
-the compiler's first layer before defining it. That gives us a new
-`if,`. Test it with `$100000000`, hexadecimal for 2³². Predict the
-output if the new test checks only the low half of the flag.
+The first layer of the C compiler gives us a shorter way to compile
+[`choose`](control.md). Keep its definition and change the first
+flag from 1 to `$100000000`, hexadecimal for 2³². Predict the output
+if the new `if,` checks only the low half.
 
 ```forth example=library status=0 output=Hi\n
 include forth/020-cc-arena.fth
@@ -133,8 +133,10 @@ We'd get another `H`. To preserve the test, `flag-test,` uses
 `lea esi, [esi+8]`. It computes the new address without changing
 the zero flag.
 
-The jump's four-byte field holds the distance from the **end of that
-field** to the destination. Count bytes from the start of the body.
+We still need a fixup. This time `if,` leaves the address of a
+four-byte field in the jump. Once we know the destination, we store
+the distance from the **end of that field** to the destination.
+Count bytes from the start of the body.
 
 | Bytes | Effect |
 |---|---|
@@ -148,7 +150,9 @@ field** to the destination. Count bytes from the start of the body.
 Check the size by replacing the last line with `here ' choose - die`.
 Tick gives the start of the body and `here` its end. Expect status 60.
 Remove the `include` line and the same definition takes 69 bytes.
-In both versions a zero input takes us to the second literal.
+For a zero input, the old `0branch` returns to byte 48. The new
+jump goes to byte 39. **Both land on the instruction that starts
+pushing 105.**
 
 <details>
 <summary>Source for direct jumps and relative fixups</summary>
@@ -196,11 +200,14 @@ In both versions a zero input takes us to the second literal.
 
 ## Which definition is in use?
 
-The same `include` changes how we compile `: twice dup + ;`. A new immediate
-`dup` writes the instructions for a copy straight into the definition.
-This is **inlining**. Earlier definitions keep their calls to the old
-`dup`. In interpret mode the new `dup` runs the old one using an xt
-saved before the new name became visible.
+The order of the lines matters. The new `if,` takes effect when
+we define `choose`. Loading it afterward would leave the old calls
+to `0branch` and `branch` in place.
+
+Likewise, if we define `: twice dup + ;` after the `include`, a new
+immediate `dup` writes the copy instructions directly into `twice`.
+This is **inlining**. In interpret mode it runs the old `dup` using
+an xt saved before the new definition.
 
 <details>
 <summary>Source for inlining and the two stacks</summary>
@@ -406,15 +413,9 @@ seed-over code: over  here code-start !
 
 </details>
 
-Looking up `dup` must give us the newest exact match **and** leave
-its [header](reader.md#follow-the-links) in `LAST_FOUND`. Otherwise
-the interpreter could read the old flags and miss the immediate bit.
-
-The new lookup word, `fh-find`, groups names into lists. A calculation
-on the name's bytes picks the list to search. Different names can
-share a list, so we still check the length and every byte. To keep
-the newest match first, `fh-index` visits new headers oldest first
-and puts each at the front.
+The new lookup word `fh-find` must find the newest exact match
+and leave its [header](reader.md#follow-the-links) in `LAST_FOUND`.
+An old header for `dup` would hide the immediate bit.
 
 <details>
 <summary>Source for dictionary lookup by name</summary>
@@ -473,11 +474,16 @@ dup fh-buckets !  32768 + fh-pool !
 
 ## Reserving space for the compiler
 
-The name index assumes its entries fit in 2 MiB. It never checks
-the end. When we compile C, we also need room for lists of jumps to
-patch. Their length depends on the program. For these lists we use
-an **arena**, a region of memory with a pointer to the next free
-byte and a limit we check on each request.
+In `choose` we kept a fixup on the stack until `else,` ran. Now
+imagine compiling a C loop with two `break` statements. Both jumps
+must land just past the loop. We need to remember **both places to
+patch**, and we could encounter more before the loop ends.
+
+The compiler keeps a list. For each `break`, `cc-add-fixup-to-list`
+stores two cells. One holds the offset of the jump's four-byte
+field in the output file. The other links to the previous entry.
+Once we know the destination, we follow the links and fill in
+each distance.
 
 <details>
 <summary>Source for lexer state and capacity checks</summary>
@@ -544,16 +550,12 @@ create cc-die-end    nl c,                            \ "\n"         1 byte
 
 </details>
 
-Try allocating 12 bytes in a fresh arena. For small, nonnegative
-sizes, `cc-alloc` rounds up to a multiple of eight with `7 + 8 / 8 *`.
-Adding 7 gives 19, unsigned division by 8 gives 2 and multiplication
-by 8 gives 16.
-
-`cc-alloc` checks the **proposed** total before moving the pointer.
-If 16 fits, we get the address at offset zero and the next block
-starts at offset 16. Only the size must be a multiple of eight.
-If the first block starts two bytes past a cell boundary, so does
-the next.
+The list lives in an **arena**, a region of working memory with a
+pointer to the next free byte. Each entry needs 16 bytes. In a
+fresh arena the two entries start at offsets 0 and 16. Before moving
+the pointer, `cc-alloc` checks that the **proposed** total fits. If
+the second entry would cross the limit, the compiler stops before
+writing it.
 
 <details>
 <summary>Source for the arena and allocation</summary>
@@ -604,20 +606,23 @@ cc-arena-cap cc-arena-limit !
 
 ## Check the last allocation
 
-Imagine a fresh arena with a capacity of 24 bytes. Request 9 bytes,
-then 8, then 1. Mark the start of each block that fits. Try again
-with 8 bytes for the first request.
+Suppose the arena holds 40 bytes. The two entries used 32. For
+small, nonnegative requests, `cc-alloc` rounds the size up to a
+multiple of eight with `7 + 8 / 8 *`. Try a request for 8 bytes,
+then one more byte. What changes if you ask for all 9 at once?
 
 <details>
 <summary>Compare the proposed totals with the limit</summary>
 
-With 9 first, the rounded sizes are 16, 8 and 8. The first two blocks
-start at offsets 0 and 16. Exactly 24 bytes fit. The third request
-would bring the total to 32, so `cc-die` exits with code 10. With 8
-first, all three fit at offsets 0, 8 and 16.
+Eight bytes fit exactly at offset 32. The next byte rounds up to
+eight more, which would bring the total to 48. The compiler exits
+with code 10. A single request for 9 rounds up to 16, so it fails
+immediately. In that case even the first eight bytes stay unused.
 
 </details>
 
-Our `choose.fth` job loaded one layer and used it to write a word.
-In [Run the compiler](load.md), the job `tests/cc/job.fth` loads
-all the layers, reads a C file and writes an executable.
+The [next job](load.md), `tests/cc/job.fth`, starts with
+`include forth/layers.fth`. That list begins with the file we used
+for `choose`. After loading all the layers, the job runs
+`tinycc/tool-compile.fth`, which reserves 8 MiB for the arena.
+That's the compiler's workspace. Next we'll measure the file it writes.

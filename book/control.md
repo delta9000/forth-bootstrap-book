@@ -23,15 +23,18 @@ character, preserving everything below it.
 ## Building both paths
 
 `if,`, `else,` and `then,` are immediate. They run while we define
-`choose`. At `if,` we haven't even read `72`, so we can't yet know
-where the second path starts.
-We write a call to `0branch`, reserve an eight-byte cell for the
-destination and leave the cell's address on the data stack. That
-address is a **fixup**.
+`choose`. At `if,` we haven't read `72` yet, so we don't know where
+the second path starts.
 
-Compiling `72` leaves the fixup alone. Once `else,` writes the jump
-over the second path, `here` gives us that path's address. We fill
-the first cell and leave a new fixup for `then,`.
+We can still write the call to `0branch`. We reserve an eight-byte
+cell after it for the destination and leave the cell's address on
+the data stack. That address is a **fixup**. It tells us where to
+write the answer once we know it.
+
+Compiling `72` leaves the fixup alone. Then `else,` writes the jump
+over the second path. Now `here` points to the start of that path.
+We store this address in the first cell and leave the second cell's
+address for `then,`.
 
 Count bytes from the start of the body, B. For each literal the
 library uses the same 18-byte push we saw in `half`. The seed's
@@ -70,7 +73,9 @@ otherwise. The word `and` keeps only the bits set in both inputs.
 | 1 | All zeros | 0 | B+15 | 72 |
 | 0 | All ones | 33 | B+48 | 105 |
 
-Either way, the return lands on an instruction.
+Either way, the return lands on the first instruction of the
+chosen path. We'll use that fact to check a shorter version of
+`choose`.
 
 <details>
 <summary>Source for branches, loops and early returns</summary>
@@ -193,10 +198,11 @@ immediate
 
 ## Who reads the next token?
 
-The library can now make the same choice as the seed's interpreter.
-After a successful lookup, `if, execute else, call, then,` uses the
-xt in one of two ways. For an immediate word or in interpret mode,
-`execute` runs the word. Otherwise `call,` writes a call for later.
+The library uses this same pattern in its own interpreter. After
+looking up a word, it must choose what to do with the xt. Read
+`if, execute else, call, then,` like `choose`. For an immediate word
+or in interpret mode, `execute` runs the word. Otherwise `call,`
+writes a call for later.
 
 <details>
 <summary>Source for data addresses, deferred words and literal emission</summary>
@@ -285,8 +291,8 @@ immediate
 
 The seed defines `interpret` and runs it on the next line. That call
 never returns. The new loop reads the rest of the library and the job.
-It still tries names first. It also accepts negative
-decimal numbers and hex numbers prefixed with `$`.
+It still tries names first. It also accepts negative decimal numbers
+and hex numbers prefixed with `$`.
 
 Inside a definition, `72`, `$48`, `[lit] 72` and `[char] H` all
 compile the same literal. The last two words read their own input.
@@ -689,4 +695,6 @@ comment so `emit` survives. The data stack persists across files.
 
 </details>
 
-Next we'll use `include` to [change how `choose` compiles](arena.md).
+An included file can also define new words. Next we'll load new
+definitions of `if,`, `else,` and `then,`, then [compile the same
+`choose` again](arena.md).

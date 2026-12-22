@@ -134,8 +134,10 @@ Both files are 226 bytes. Only the byte at `0xce` changes, from
 status 42**. A compiler that wrote the first file twice would pass
 an exit status test. The book's check compares every byte.
 
-Now we'll give the compiler [the source of TinyCC](tinycc.md).
-Which files should we expect to match?
+Keep one other offset in mind. The call to `main` starts at
+`0x90`. When we replace our one-line program with
+[the source of TinyCC](tinycc.md), which part of that call has to
+change?
 
 ## Source for declarations, entry and startup
 
