@@ -14,17 +14,17 @@
     const main = document.querySelector("main");
     if (!main) return;
 
-    // mdBook's document-level arrow shortcut prevents native code/figure scrolling.
+    // mdBook's document-level arrow shortcut prevents native code scrolling.
     // Stop it on the way up, even though book.js registered its listener first.
     // Leave the default action alone for scrolling, selection and editing;
     // keep the arrows local even at a scroll boundary or after a resize to fit.
     main.addEventListener("keydown", event => {
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-        if (event.target.closest("pre > code, .mechanism-graphic-viewport")) event.stopPropagation();
+        if (event.target.closest("pre > code")) event.stopPropagation();
     });
 
-    // A word-index or search link may land inside an optional implementation.
+    // A search link may land inside an optional implementation.
     const revealFragment = () => {
         let id;
         try { id = decodeURIComponent(location.hash.slice(1)); }
@@ -72,38 +72,11 @@
     // The concatenated print edition needs no per-chapter navigation.
     const titles = main.querySelectorAll(":scope > h1");
     if (titles.length !== 1) return;
-    const heading = titles[0];
-    const titleLink = heading.querySelector("a.header");
-    const match = heading.textContent.match(/^Chapter (\d+)\s*[—–-]\s*(.+)$/);
-    const parts = ["Front matter", "Part I · The seed", "Part II · The Forth library",
-        "Part III · The C compiler", "Part IV · The bootstrap"];
-    if (match && Number(match[1]) <= 56) {
-        const chapter = Number(match[1]);
-        const part = chapter < 4 ? 0 : chapter < 14 ? 1 : chapter < 27 ? 2 : chapter < 50 ? 3 : 4;
-        const kicker = document.createElement("p");
-        kicker.className = "book-kicker";
-        kicker.textContent = `${parts[part]} / Chapter ${chapter}`;
-        heading.before(kicker);
-        if (titleLink) titleLink.textContent = match[2];
-    }
-
     const sections = Array.from(main.querySelectorAll("h2[id]"));
     if (sections.length < 2) return;
     const nav = document.createElement("nav");
     nav.className = "book-tools";
     nav.setAttribute("aria-label", "Chapter navigation");
-    const addLink = (label, target) => {
-        const link = document.createElement("a");
-        link.textContent = label;
-        link.href = target;
-        nav.append(link);
-    };
-    const checkpoint = sections.find(section => /^Try it\b/i.test(section.textContent.trim()));
-    const exercises = sections.find(section => /^Exercises?$/i.test(section.textContent.trim()));
-    if (checkpoint) addLink("Try it ↓", `#${checkpoint.id}`);
-    if (exercises) addLink("Exercises ↓", `#${exercises.id}`);
-    addLink("Lab guide", "labs.html");
-    addLink("Glossary", "62-glossary.html");
     const details = document.createElement("details");
     const summary = document.createElement("summary");
     summary.textContent = `In this chapter · ${sections.length} sections`;

@@ -7,6 +7,8 @@ import subprocess
 import tomllib
 import unittest
 
+from tools.edition import published_files
+
 ROOT = Path(__file__).resolve().parents[2]
 NODE = shutil.which("node")
 SCRIPT = ROOT / "theme/forth-highlight.js"
@@ -21,7 +23,8 @@ def run_highlighter(**request):
 
 
 def significant(tokens):
-    return [(t["kind"], t["text"]) for t in tokens if t["text"].strip(" \t\r\n")]
+    return [(t["kind"], t["text"]) for t in tokens
+            if not re.fullmatch(r"[\x01-\x20]+", t["text"])]
 
 
 @unittest.skipUnless(NODE, "Node.js is needed to execute the Forth highlighter")
@@ -39,15 +42,38 @@ class ForthHighlightTests(unittest.TestCase):
     def test_control_words_are_exact_and_case_sensitive(self):
         words = "if, else, then, begin, while, repeat, until, again, exit, branch 0branch"
         self.assertTrue(all(kind == "control" for kind, _ in self.tokens(words)))
-        words = "if then cc-if, cc-parse-while begin,x IF, 0branch-xt cc-return 123 2^63"
+        words = "if then cc-if, cc-parse-while begin,x IF, 0branch-xt cc-return 2^63"
         self.assertTrue(all(kind == "" for kind, _ in self.tokens(words)))
 
-    def test_only_unsigned_ascii_decimal_lit_operands_are_numbers(self):
+    def test_seed_example_uses_the_seed_reader_and_lookup_precedes_numbers(self):
+        source = ": 21 9 ; 21 0 -1 $48 ( dup ) emit [lit] \\ 8\n"
+        block = run_highlighter(blocks=[{"text": source, "classes": "language-forth example=seed status=0"}])["blocks"][0]
+        self.assertEqual(block["text"], source)
+        self.assertEqual([(s["kind"], s["text"]) for s in block["spans"]], [
+            ("forth-meta", ":"), ("forth-definition", "21"), ("forth-number", "9"),
+            ("forth-meta", ";"), ("forth-reference", "21"), ("forth-number", "0"),
+            ("forth-builtin", "dup"), ("forth-comment", "\\ 8")])
+
+    def test_library_bare_numbers_and_explicit_unsigned_decimal_operands(self):
         for word in ("0", "00", "18446744073709551615", "18446744073709551616"):
+            self.assertEqual(self.tokens(word), [("number", word)])
             self.assertEqual(self.tokens(f"[lit] {word}")[-1], ("number", word))
-        for word in ("-1", "+1", "0x41", "$41", "%101", "1.0", "1_000", "1e2", "１２", "1+", "2dup"):
+        for word in ("-1", "-00", "$41", "$aBcDeF"):
+            self.assertEqual(self.tokens(word), [("number", word)])
+            self.assertEqual(self.tokens(f"[lit] {word}")[-1], ("", word))
+        for word in ("+1", "0x41", "$", "-$1", "%101", "1.0", "1_000", "1e2", "１２", "1+", "2dup"):
             self.assertEqual(self.tokens(f"[lit] {word}")[-1], ("", word))
             self.assertNotIn(("number", word), self.tokens(word))
+        self.assertEqual(self.tokens("7 constant 3 3 [lit] 3")[-3:],
+                         [("reference", "3"), ("meta", "[lit]"), ("number", "3")])
+
+    def test_hex_bytes_are_pairs_in_both_immediate_readers(self):
+        for reader in ("c{", "x{"):
+            self.assertEqual(self.tokens(f": emit-it {reader} 89e5 ( pair ) \\ line\n Af 123 GG $10 }} 1 ;")[2:], [
+                ("meta", reader), ("number", "89e5"), ("comment", "( pair )"),
+                ("comment", "\\ line"), ("number", "Af"), ("", "123"),
+                ("", "GG"), ("", "$10"), ("meta", "}"), ("number", "1"), ("meta", ";")])
+            self.assertEqual(self.tokens(f": {reader} hex{{ ; immediate")[1], ("definition", reader))
 
     def test_comments_are_whole_tokens_not_substrings(self):
         self.assertEqual(self.tokens("\\note (x) word\\tail (x"), [("", "\\note"), ("", "(x)"), ("", "word\\tail"), ("", "(x")])
@@ -60,16 +86,21 @@ class ForthHighlightTests(unittest.TestCase):
         self.assertEqual(self.tokens("\\ ends at EOF"), [("comment", "\\ ends at EOF")])
 
     def test_only_seed_whitespace_splits_words(self):
-        self.assertEqual(self.tokens("dup\u00a0drop dup\vdrop dup\fdrop"),
-                         [("", "dup\u00a0drop"), ("", "dup\vdrop"), ("", "dup\fdrop")])
+        source = "".join(f"dup{chr(n)}" for n in range(1, 33))
+        self.assertEqual(self.tokens(source), [("builtin", "dup")] * 32)
+        self.assertEqual(self.tokens("dup\u00a0drop dup\x7fdrop"),
+                         [("", "dup\u00a0drop"), ("", "dup\x7fdrop")])
         self.assertEqual(self.tokens("dup\0[lit] 1"), [("builtin", "dup"), ("", "\0[lit] 1")])
 
-    def test_comments_do_not_consume_pending_operands(self):
+    def test_parenthesis_comments_depend_on_which_word_reads_the_token(self):
         self.assertEqual(self.tokens("[lit] \\ skip\n( stack ) 42")[-1], ("number", "42"))
-        self.assertEqual(self.tokens("char ( ignored ) \\ ignored\n;")[-1], ("string", ";"))
+        for reader, kind in (("char", "string"), ("[char]", "string"), ("'", "reference"),
+                             ("token", "string"), (":", "definition")):
+            self.assertEqual(self.tokens(f"{reader} \\ skip\n( dup")[-2:],
+                             [(kind, "("), ("builtin", "dup")])
 
     def test_real_string_readers_override_all_payload_syntax(self):
-        for reader in ("s,", "kw,", "char", "token"):
+        for reader in ("s,", "kw,", "char", "token", "include"):
             for word in ("char", "if,", "0", "'", "<stdin>", '"hello"', "x\\y"):
                 self.assertEqual(self.tokens(f"{reader} {word}")[-1], ("string", word))
         self.assertEqual(self.tokens("kw, char kw, void"),
@@ -142,15 +173,23 @@ class ForthHighlightTests(unittest.TestCase):
         self.assertEqual(result["resizedAttrs"][1], {})
 
     def test_every_real_forth_fence_preserves_all_characters(self):
-        sources = []
-        for page in (ROOT / "book").glob("*.md"):
-            sources.extend(re.findall(r"^```forth[^\n]*\n(.*?)^```\s*$", page.read_text(), re.M | re.S))
-        self.assertGreater(len(sources), 1000)
-        result = run_highlighter(blocks=[{"text": s} for s in sources])
-        for source, block in zip(sources, result["blocks"], strict=True):
-            self.assertEqual(block["text"], source)
+        listings = []
+        for page in published_files():
+            for attrs, source in re.findall(r"^```forth([^\n]*)\n(.*?)^```\s*$",
+                                            page.read_text(), re.M | re.S):
+                listings.append({"text": source, "classes": "language-forth" + attrs})
+        classes = {word for listing in listings for word in listing["classes"].split()}
+        self.assertLessEqual({"example=seed", "example=library", "file=forth/010-lib.fth",
+                              "file=forth/020-cc-arena.fth", "file=cc/090-cc-emit.fth"}, classes)
+        result = run_highlighter(blocks=listings)
+        spans = set()
+        for listing, block in zip(listings, result["blocks"], strict=True):
+            self.assertEqual(block["text"], listing["text"])
             self.assertTrue(block["idempotent"])
-        self.assertGreater(max(len(s) for s in sources), 10000)
+            spans.update((span["kind"], span["text"]) for span in block["spans"])
+        for word in ("c{", "x{"):
+            self.assertIn(("forth-definition", word), spans)
+            self.assertIn(("forth-meta", word), spans)
 
 
 class ForthPaletteTests(unittest.TestCase):

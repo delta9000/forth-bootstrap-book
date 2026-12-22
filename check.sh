@@ -1,39 +1,40 @@
 #!/usr/bin/env bash
-# check.sh -- the book's checks, against the forth-bootstrap sources it
-# quotes (the forth-bootstrap submodule, or a checkout named by
-# $FORTH_BOOTSTRAP).
-#   tangle verify --strict  required published source coverage, byte for byte
-#   check-numbers.py        recognized numeric forms and explicit citation bounds
-#   check-tryit.py          selected seed-pipeline examples and recognized outputs
-#   gen-index.py --check    book/WORD-INDEX.md is up to date
-#   check-links.py          published local Markdown links/anchors resolve
-# --static omits seed execution and numeric forms that need the built seed size.
-# Neither mode repeats the long bootstrap/guest builds or certifies prose semantics.
+# Check the book against its pin, or a proposed FORTH_BOOTSTRAP checkout.
 set -euo pipefail
 cd "$(dirname "$0")"
-src=${FORTH_BOOTSTRAP:-forth-bootstrap}
-mode=${1:-}
-if [[ $# -gt 1 || ( -n "$mode" && "$mode" != --static ) ]]; then
+if [[ $# -gt 1 || ( $# -eq 1 && $1 != --static ) ]]; then
     echo "usage: $0 [--static]" >&2
     exit 2
 fi
-[ -x "$src/seed/build.sh" ] || {
-    echo "check: no forth-bootstrap checkout at $src (git submodule update --init --recursive)" >&2
+src=${FORTH_BOOTSTRAP:-forth-bootstrap}
+if [[ ! -x "$src/seed/build.sh" ]]; then
+    echo "check: initialize the forth-bootstrap submodule or set FORTH_BOOTSTRAP" >&2
     exit 1
-}
-command -v node >/dev/null || {
-    echo "check: Node.js is required for reader/highlighting regression tests" >&2
-    exit 1
-}
-python3 -m unittest discover -s tools/tests -v
-tools/tangle.sh verify --strict
-if [[ "$mode" == --static ]]; then
-    python3 tools/check-numbers.py --citations-only
-    echo "numeric byte/count checks and seed checkpoint execution: NOT RUN (--static)"
-else
-    "$src/seed/build.sh"                  # selected examples run its seed-forth
-    python3 tools/check-numbers.py
-    python3 tools/check-tryit.py
 fi
-python3 tools/gen-index.py --check
+if [[ -z ${FORTH_BOOTSTRAP:-} ]]; then
+    pin=$(git rev-parse :forth-bootstrap)
+    checkout=$(git -C "$src" rev-parse HEAD)
+    if [[ $checkout != "$pin" ]]; then
+        echo "check: forth-bootstrap is at $checkout, expected the indexed pin $pin" >&2
+        exit 1
+    fi
+    if ! git -C "$src" diff --quiet HEAD --; then
+        echo "check: tracked bootstrap files differ from the pin. Use FORTH_BOOTSTRAP for edits." >&2
+        exit 1
+    fi
+fi
+command -v node >/dev/null || { echo "check: Node.js required" >&2; exit 1; }
+python3 -m unittest discover -s tools/tests
+tools/tangle.sh verify --strict
 python3 tools/check-links.py
+if [[ $# -eq 0 ]]; then
+    (
+        cd "$src"
+        ./seed/build.sh
+        sha256sum -c tests/pins/seed.sha256
+        python3 tests/seed/asm-check.py
+        python3 tests/forth/asm-check.py
+        python3 tests/cc/asm-check.py
+    )
+fi
+python3 tools/check-tryit.py "$@"

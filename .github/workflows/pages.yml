@@ -28,7 +28,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Validate source, regressions and selected checkpoints
+      - name: Check the source pin, listings and worked examples
         run: |
           set -o pipefail
           ./check.sh 2>&1 | tee "$RUNNER_TEMP/book-check.log"
@@ -43,7 +43,7 @@ jobs:
         run: mdbook build
       - name: Validate rendered links and anchors
         run: python3 tools/check-links.py --html docs
-      - name: Validate rendered Forth highlighting
+      - name: Check rendered listings, Forth highlighting and navigation
         run: python3 tools/check-highlighting.py --html docs
       - name: Package the offline reading edition
         run: python3 tools/package-book.py

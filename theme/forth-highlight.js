@@ -1,37 +1,91 @@
-/* The book's seed-Forth dialect, not an ANSI Forth grammar.
- * Source contract: seed/000-seed.hex0 read_word/parse_decimal_code and
- * forth/010-lib.fth at the source pin recorded by this book.
+/* Lexical highlighting for the seed's token reader and the library's
+ * interpret loop. See seed/SPEC.md §7.3 and forth/010-lib.fth.
  * No source execution, HTML interpolation, network, or external dependency.
  */
 (() => {
     "use strict";
-    const SPACE = /[ \t\r\n]/;
+    const SPACE = /[\x01-\x20]/;
+    const DECIMAL = /^[0-9]+$/;
+    const NUMBER = /^(?:-?[0-9]+|\$[0-9a-fA-F]+)$/;
+    const SEED = new Set(["dup", "drop", "swap", ">r", "r>", "@", "!", "c@", "c!",
+        "+", "nand", "0=", "*", "/", "key", "token", "find", "syscall6", "state"]);
     const CONTROL = new Set(["if,", "else,", "then,", "begin,", "while,",
         "repeat,", "until,", "again,", "exit,", "branch", "0branch"]);
     const DEFINERS = new Set(["constant", "create", "variable", "defer", "code:"]);
-    const META = new Set([":", ";", "[lit]", "[char]", "immediate", "is", "'"]);
-    const CORE = new Set(["dup", "drop", "swap", ">r", "r>", "r@", "@", "!",
-        "c@", "c!", "+", "nand", "0=", "/", "*", "key", "emit", "syscall6",
-        "bye", "here", ",", "lit", "find", "execute", "state", "latest", "over", "-",
-        "1+", "1-", "and", "or", "=", "<>", "0<", "<", ">", "<=", ">=",
-        "nip", "rot", "2dup", "2drop", "+!", "-!", "c,", ",4", ",8", "allot",
-        "char", "s,", "kw,", "token", "bytes,"]);
-    const READERS = new Map([["char", ["string", 1]], ["s,", ["string", 1]],
-        ["kw,", ["string", 1]], ["token", ["string", 1]], ["'", ["reference", 1]],
-        ["is", ["reference", 1]], ["cc-binop,", ["reference", 2]]]);
+    const META = new Set(["[lit]", "[char]", "immediate", "is", "'"]);
+    const CORE = new Set(["r@", "emit", "bye", "die", "here", ",", "execute",
+        "latest", "over", "-", "1+", "1-", "and", "or", "=", "<>", "0<", "<",
+        ">", "<=", ">=", "nip", "rot", "2dup", "2drop", "+!", "-!", "c,", ",4",
+        "allot", "char", "s,", "kw,", "include", "bytes,"]);
+    const READERS = new Map([["char", "string"], ["s,", "string"], ["kw,", "string"],
+        ["token", "string"], ["include", "string"], ["'", "reference"],
+        ["is", "reference"], ["cc-binop,", "reference"]]);
 
-    // The seed consumes a complete whitespace-delimited word before deciding
-    // whether it is a comment marker. A backslash embedded in a word is inert.
-    function lex(source) {
+    // Each listing starts in interpret mode. Keep track of explicit names
+    // within this listing so that e.g. ": 21 9 ; 21" ends with a word.
+    function tokenize(source, seed = false) {
         const tokens = [];
+        const names = new Set();
+        const number = seed ? DECIMAL : NUMBER;
+        let inDefinition = false;
+        let hexBytes = false;
+        let operand = "";
+        let remaining = 0;
+
+        function classify(word) {
+            if (hexBytes) {
+                if (word === "}") {
+                    hexBytes = false;
+                    return "meta";
+                }
+                return /^(?:[0-9a-fA-F]{2})+$/.test(word) ? "number" : "";
+            }
+            if (remaining) {
+                remaining--;
+                if (operand === "definition") names.add(word);
+                if (operand === "number" && !DECIMAL.test(word)) return "";
+                return operand;
+            }
+            if (word === ":" || word === ";") {
+                if (word === ":" && !inDefinition) {
+                    operand = "definition";
+                    remaining = 1;
+                }
+                inDefinition = word === ":";
+                return "meta";
+            }
+            if (!seed && (word === "c{" || word === "x{")) {
+                hexBytes = true;
+                return "meta";
+            }
+            // Immediate readers consume operands even inside definitions.
+            if (!seed && (word === "[lit]" || word === "[char]")) {
+                operand = word === "[lit]" ? "number" : "string";
+                remaining = 1;
+            } else if (!inDefinition) {
+                if (!seed && DEFINERS.has(word)) {
+                    operand = "definition";
+                    remaining = 1;
+                } else if (word === "token" || (!seed && READERS.has(word))) {
+                    operand = READERS.get(word);
+                    remaining = word === "cc-binop," ? 2 : 1;
+                }
+            }
+            if (number.test(word)) return names.has(word) ? "reference" : "number";
+            if (SEED.has(word)) return "builtin";
+            if (seed) return "";
+            if (CONTROL.has(word)) return "control";
+            if (META.has(word) || DEFINERS.has(word)) return "meta";
+            return CORE.has(word) ? "builtin" : "";
+        }
+
         let i = 0;
         while (i < source.length) {
             const start = i;
             let kind = "";
             if (source[i] === "\0") {
-                // Binary input is outside the book's text grammar. Preserve
-                // the rest without trying to emulate the seed's NUL behavior.
-                tokens.push({kind: "", text: source.slice(i)});
+                // Binary input is outside the book's text grammar.
+                tokens.push({kind, text: source.slice(i)});
                 break;
             }
             if (SPACE.test(source[i])) {
@@ -39,17 +93,19 @@
             } else {
                 while (i < source.length && !SPACE.test(source[i]) && source[i] !== "\0") i++;
                 const word = source.slice(start, i);
-                kind = "word";
                 if (word === "\\") {
-                    // Include the already-read delimiter in the search: a
-                    // marker immediately followed by LF ends on that line.
+                    // The delimiter may already be the line feed.
                     const end = source.indexOf("\n", i);
                     i = end < 0 ? source.length : end;
                     kind = "comment";
-                } else if (word === "(") {
+                } else if (word === "(" && !seed && (!remaining || operand === "number")) {
+                    // read-token skips these comments. Raw token operands
+                    // (names, [char], tick, etc.) consume "(" as data.
                     const end = source.indexOf(")", i);
                     i = end < 0 ? source.length : end + 1;
                     kind = "comment";
+                } else {
+                    kind = classify(word);
                 }
             }
             tokens.push({kind, text: source.slice(start, i)});
@@ -57,74 +113,11 @@
         return tokens;
     }
 
-    // A fence can be a body excerpt. An unquoted ; before any : tells us its
-    // opening : is outside the excerpt. This is lexical context, not execution
-    // of STATE writes or arbitrary user-defined immediate/defining words.
-    function startsInDefinition(tokens) {
-        let remaining = 0;
-        for (const token of tokens) {
-            if (token.kind !== "word") continue;
-            if (remaining) { remaining--; continue; }
-            if (READERS.has(token.text)) {
-                remaining = READERS.get(token.text)[1];
-            } else if (DEFINERS.has(token.text) || ["[char]", "[lit]"].includes(token.text)) {
-                remaining = 1;
-            } else if (token.text === ":") {
-                return false;
-            } else if (token.text === ";") {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    function tokenize(source) {
-        const tokens = lex(source);
-        let inDefinition = startsInDefinition(tokens);
-        let operand = "";
-        let remaining = 0;
-        for (const token of tokens) {
-            if (token.kind !== "word") continue;
-            const word = token.text;
-            token.kind = "";
-            if (remaining) {
-                // Numbers are data only after [lit]. 1+, 2^63, 0branch, and
-                // even a bare all-digit dictionary name must remain words.
-                token.kind = operand === "number" ? (/^[0-9]+$/.test(word) ? "number" : "") : operand;
-                remaining--;
-                continue;
-            }
-            if (CONTROL.has(word)) token.kind = "control";
-            else if (META.has(word) || DEFINERS.has(word)) token.kind = "meta";
-            else if (CORE.has(word)) token.kind = "builtin";
-            if (word === ":" && !inDefinition) {
-                operand = "definition";
-                remaining = 1;
-                inDefinition = true;
-            } else if (word === ";") {
-                inDefinition = false;
-            } else if (word === "[lit]") {
-                operand = "number";
-                remaining = 1;
-            } else if (word === "[char]") {
-                operand = "string";
-                remaining = 1;
-            } else if (!inDefinition) {
-                if (DEFINERS.has(word)) {
-                    operand = "definition";
-                    remaining = 1;
-                } else if (READERS.has(word)) {
-                    [operand, remaining] = READERS.get(word);
-                }
-            }
-        }
-        return tokens;
-    }
-
     function highlight(code) {
         const source = code.textContent;
+        const seed = code.classList.contains("example=seed");
         const fragment = code.ownerDocument.createDocumentFragment();
-        for (const token of tokenize(source)) {
+        for (const token of tokenize(source, seed)) {
             if (token.kind) {
                 const span = code.ownerDocument.createElement("span");
                 span.className = `forth-${token.kind}`;

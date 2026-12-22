@@ -1,0 +1,135 @@
+"""Exercise the publication boundary without running seed or generated code."""
+import contextlib
+import importlib.util
+import io
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+TOOLS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(TOOLS))
+import edition
+
+spec = importlib.util.spec_from_file_location("tryit", TOOLS / "check-tryit.py")
+tryit = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tryit)
+
+
+class SourceContract(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.src = Path(folder.name)
+        self.layers = ["forth/020-cc-arena.fth", "cc/030-cc-io.fth"]
+        self.files = {name: b"example\n" for name in
+                      [edition.SEED, edition.LIBRARY, *self.layers, *edition.JOBS]}
+        self.files[edition.LAYERS] = "".join(f"include {p}\n" for p in self.layers).encode()
+        for path, data in self.files.items():
+            target = self.src / path
+            target.parent.mkdir(exist_ok=True, parents=True)
+            target.write_bytes(data)
+
+    def verify(self):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            edition.verify(self.files, self.src)
+
+    def test_file_set_bytes_and_line_endings(self):
+        self.verify()
+        self.files[edition.LIBRARY] = b"example\r\n"
+        with self.assertRaisesRegex(ValueError, "source mismatch"):
+            self.verify()
+        del self.files[edition.LIBRARY]
+        with self.assertRaisesRegex(ValueError, "missing listings"):
+            self.verify()
+
+    def test_unlisted_numbered_layer(self):
+        (self.src / "cc/040-new.fth").touch()
+        with self.assertRaisesRegex(ValueError, "all numbered layers"):
+            self.verify()
+
+    def test_repeated_and_reordered_layers(self):
+        for order in (self.layers[::-1], self.layers * 2):
+            (self.src / edition.LAYERS).write_text("".join(f"include {p}\n" for p in order))
+            with self.assertRaisesRegex(ValueError, "numeric order"):
+                self.verify()
+
+    def test_only_summary_order_contributes(self):
+        (self.src / "SUMMARY.md").write_text("- [B](b.md)\n- [A](a.md)\n")
+        for page in "abc":
+            (self.src / f"{page}.md").write_text(
+                f"```hex0 file={edition.SEED}\n{page}\n```\n")
+        blocks = edition.fences(edition.published_files(self.src))
+        self.assertEqual(edition.tangle(blocks), {edition.SEED: b"b\na\n"})
+
+    def test_unclosed_fence(self):
+        page = self.src / "bad.md"
+        page.write_text("```forth example=seed status=0\n")
+        with self.assertRaisesRegex(ValueError, "unclosed fence"):
+            list(edition.fences([page]))
+
+    def test_seed_chunks_are_used_once_and_paths_stay_relative(self):
+        chunk = ("a", ["hex0", "chunk=part"], "01\n")
+        root = ("b", ["hex0", f"file={edition.SEED}"], "<<part>>\n")
+        self.assertEqual(edition.tangle([root, chunk])[edition.SEED], b"01\n")
+        for extra in ([root], [root, root, chunk], [root, chunk, chunk],
+                      [root, chunk, ("c", ["hex0", "chunk=other"], "02\n")],
+                      [root, chunk, ("d", ["forth", "file=../out.fth"], "bye\n")]):
+            with self.assertRaises(ValueError):
+                edition.tangle(extra)
+
+
+class BuildComparison(unittest.TestCase):
+    def test_first_agreement_and_local_compiler_pins(self):
+        chapter = (edition.BOOK / "tinycc.md").read_text()
+        rows = re.findall(r"^\| `(tcc[\w-]*)` \| `([0-9a-f]{8})` \| `([0-9a-f]{8})` \|", chapter, re.M)
+        self.assertEqual([name for name, *_ in rows], ["tcc-mes", "tcc-boot0", "tcc-boot1", "tcc"])
+        self.assertEqual([ours == published for _, ours, published in rows], [False, False, True, True])
+        pins = (edition.SOURCE / "tests/pins/tinycc.sha256").read_text()
+        local = {path: digest[:8] for digest, path in re.findall(r"^([0-9a-f]{64})  (\S+)$", pins, re.M)}
+        self.assertEqual(rows[0][1], local["tinycc/tcc-first"])
+        self.assertEqual(rows[1][1], local["tinycc/junction/usr/bin/tcc-boot0"])
+
+
+class ExecutedExamples(unittest.TestCase):
+    def test_expectations_are_explicit(self):
+        for tag in ("c example=compiler", "c example=compiler status=256",
+                    "forth example=seed error=2 line=1", "sh example=seed status=0",
+                    "c example=compiler error=131", "forth example=library status=0 typo=1"):
+            with self.assertRaises(ValueError, msg=tag):
+                list(tryit.examples([("sample", tag.split(), "source\n")]))
+
+    def test_losing_a_worked_trace_is_an_error(self):
+        cases = list(tryit.examples(edition.fences(edition.published_files())))
+        tryit.required_cases(cases)
+        for i, (where, *_) in enumerate(cases):
+            with self.assertRaisesRegex(ValueError, where.split(":")[0]):
+                tryit.required_cases(cases[:i] + cases[i+1:])
+
+    def test_exit_and_both_streams_are_exact(self):
+        for status, out, err in ((0, b"Hi\n", b""), (2, b"Hi", b""), (2, b"Hi\n", b"oops")):
+            result = subprocess.CompletedProcess([], status, out, err)
+            with patch.object(tryit.subprocess, "run", return_value=result), self.assertRaises(ValueError):
+                tryit.run(["seed"], status=2, out=b"Hi\n")
+
+    def test_refusal_must_leave_no_output(self):
+        def writes_output(argv, **kwargs):
+            Path(argv[-2]).touch()
+        with patch.object(tryit, "run", side_effect=writes_output), self.assertRaisesRegex(
+                ValueError, "left an output"):
+            tryit.check_example("refusal", "compiler", "bad\n", {"error": "131", "line": "1"}, [])
+
+    def test_changed_branch_displacement(self):
+        image = bytearray(0x110)
+        image[0xeb:0xf1] = bytes.fromhex("0f 84 1f 00 00 00")
+        tryit.check_trace("cc-types.md", image)
+        image[0xed] += 1
+        with self.assertRaisesRegex(ValueError, "offset 0xeb"):
+            tryit.check_trace("cc-types.md", image)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -8,9 +8,8 @@ shortcut handler and rendered reader.js to check keyboard event routing and
 native-default preservation. This is not browser/layout or native-scrolling QA.
 """
 import argparse
-from collections import Counter
 from html.parser import HTMLParser
-import importlib.util
+from edition import published_files
 import json
 from pathlib import Path
 import re
@@ -58,12 +57,8 @@ def check(render):
     node = shutil.which("node")
     if not node:
         raise ValueError("Node.js is required to validate syntax highlighting")
-    spec = importlib.util.spec_from_file_location("highlight_source", ROOT / "tools/check-tryit.py")
-    source = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(source)
-    pages = [Path(p) for p in source.published_files()]
-    expected = []
-    primary = []
+    pages = list(published_files())
+    listing_count = 0
     blocks = []
     highlighters = set()
     cores = set()
@@ -95,12 +90,15 @@ def check(render):
         highlighters.add(hljs)
         cores.add(core)
         if page not in ("index.html", "print.html"):
-            primary.extend(b["text"] for b in parser.blocks if "language-forth" in b["classes"].split())
+            source = (ROOT / "book" / Path(page).with_suffix(".md")).read_text()
+            expected = re.findall(r"^```(forth|hex0|c)\b[^\n]*\n(.*?)^```\s*$", source, re.M | re.S)
+            actual = [(cls[9:], block["text"]) for block in parser.blocks
+                      for cls in block["classes"].split()
+                      if cls in {"language-forth", "language-hex0", "language-c"}]
+            if actual != expected:
+                raise ValueError(f"{page}: Forth, hex0 or C text/order differs from the source")
+            listing_count += len(expected)
         blocks.extend(parser.blocks)
-    for page in pages:
-        expected.extend(re.findall(r"^```forth[^\n]*\n(.*?)^```\s*$", page.read_text(), re.M | re.S))
-    if Counter(primary) != Counter(expected):
-        raise ValueError("Forth fence text/coverage differs between published source and HTML")
     if len(highlighters) != 1 or len(cores) != 1:
         raise ValueError("render mixes different versions of mdBook assets")
     keyboard = subprocess.run([node, str(ROOT / "tools/tests/reader_keyboard_runner.js")],
@@ -139,7 +137,7 @@ def check(render):
                 raise ValueError("Forth highlighter changed another language or inline code")
     if spans == 0:
         raise ValueError("No syntax spans were produced")
-    print(f"highlighting: {len(expected)} published Forth fences match HTML; "
+    print(f"highlighting: {listing_count} published Forth, hex0 and C fences match HTML; "
           f"{forth} DOM listings checked including print/index and probes; "
           f"{others} other/inline blocks unchanged; {spans} syntax spans")
     print(f"highlighting: mdBook bundled hljs {results['bundledVersion']}, "

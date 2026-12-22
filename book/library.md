@@ -1,0 +1,384 @@
+# Writing a word into the dictionary
+
+Can we give `21` a name and use it with [`twice`](compiler-loop.md)?
+The seed already knows how to call a word. We need a word that puts
+`21` on the stack each time it runs.
+
+Save this job as `half.fth` and run `./seed-forth forth/010-lib.fth half.fth`
+from the source checkout. The library reads the job after its own
+definitions are in place.
+
+```forth example=library status=42
+: twice dup + ;
+21 constant half
+' half execute twice die
+```
+
+Expect silence and exit status 42. The second line **builds** a word.
+On the third line `'` (tick) looks up `half` and leaves its code address,
+the execution token or **xt**. `execute` runs the word at that address.
+Now `twice` has its 21. Writing `half twice die` on the last line gives
+the same result. Separating lookup from execution lets us follow the
+address through the library.
+
+## Where the next byte goes
+
+A definition occupies consecutive bytes. Two addresses matter. The
+library defines `here-addr` as `state 16 +`, the address of the cell
+named `HERE`. The word `here` fetches that cell with `@` to find
+the address at which we can append a byte. If `here` returns `A`,
+`184 c,` writes the byte `B8` in hex at `A` and sets `HERE` to `A+1`.
+The next write must leave that byte intact. This is why the final store
+in `c,` targets `here-addr` and updates a whole cell, even when the
+payload is a single byte.
+
+<details>
+<summary>Source for the cursor and the two writers</summary>
+
+```forth file=forth/010-lib.fth
+\ forth/010-lib.fth — the Forth library on the i386 seed, built on its
+\ 21 machine-code words:
+\   dup drop swap >r r>   @ ! c@ c!   + nand 0= * /
+\   key token find   syscall6   state : ;
+\ Loaded before any Forth-level vocabulary.
+\
+\ The seed is a program for a processor in 32-bit mode whose cells are
+\ 8 bytes (seed/SPEC.md); forth/CONTRACT.md specifies this file.  The top
+\ of the data stack is the register pair edx:eax (eax the low half), esi
+\ is the data-stack pointer, and a call pushes a zero before its return
+\ address, so that a return address is a cell as well.  The last section
+\ gets memory from brk and reads input from files named on the command
+\ line.
+\
+\ Conventions:
+\   - Up to the outer interpreter (interpret, further down) this file is
+\     read by the seed's own loop (seed/000-seed.hex0).  It knows
+\     words and unsigned decimal numbers, and \ comments; nothing else.
+\     So there are no ( ) comments, negative or hex numbers above the
+\     hand-over.  Characters use char / [char], so no ASCII code needs a
+\     comment to explain it.
+\   - No seed address is typed in: the sysvar cells are found from the
+\     seed's state word, and its words' xts with ' (tick).
+
+\ ===== Words the seed leaves to the library =====
+\ Each of these was machine code in an earlier seed and needs none.
+
+\ The seed's sysvars are consecutive 8-byte cells: STATE, LATEST, HERE,
+\ LAST_FOUND, INPUT, ARGV.  state pushes the address of the first; the
+\ others follow.  (input and argv are named in the last section.)
+\ latest ( -- a )     the cell holding the newest dictionary header's address.
+\ here-addr ( -- a )  the cell holding HERE, the first free byte.
+: latest     state 8 + ;
+: here-addr  state 16 + ;
+
+\ here ( -- addr )  the value of HERE: where the next byte laid down goes.
+: here  here-addr @ ;
+
+\ , ( v -- )  store the 8-byte cell v at HERE and advance HERE past it.
+: ,  here !  here 8 + here-addr ! ;
+
+\ c, ( b -- )  store low byte of TOS at HERE and advance HERE by 1.
+\ This is the workhorse for any code-emission vocabulary built in Forth.
+: c,  here c!  here 1 + here-addr ! ;
+
+```
+
+</details>
+
+## A return address is a cell
+
+How does `execute` call a word whose address it learns only at run time?
+Read `: execute >r ;` with the tops of both stacks at the right. Let
+**R** be the address where the interpreter should resume. The table
+shows the stacks after each operation, omitting older cells.
+
+| After | Data stack | Return stack |
+|---|---|---|
+| Entering `execute` | xt of `half` | R |
+| `>r` has returned to `execute` | empty | R, xt of `half` |
+| `ret 4` transfers control to `half` | empty | R |
+| `half` pushes its value and returns | 21 | empty |
+
+The xt takes the place of a return address for one return. The original
+caller still gets control at R. This relies on both addresses occupying
+a full eight-byte cell. It also relies on successful lookup. Tick returns
+zero for an absent name, and `execute` has no guard against jumping there.
+
+<details>
+<summary>Source for execution, stack operations and subtraction</summary>
+
+```forth file=forth/010-lib.fth
+\ execute ( xt -- )  run the word whose code starts at xt.  A colon word
+\ is machine code that ends in ret 4, and the return stack is the x86 stack:
+\ >r puts xt on it, and this word's own ret 4 then "returns" into xt.  When
+\ xt's word returns, it returns to whoever called execute.
+: execute  >r ;
+
+\ r@ ( -- n ; R: n -- n )  copy the top of the caller's return stack.
+\ Inside r@ the top of the return stack is r@'s own return address, so
+\ that comes off first and goes back last.
+: r@  r> r> dup >r swap >r ;
+
+\ ' ( "name" -- xt | 0 )  read the next token and look it up.
+: '  token find ;
+
+\ ----- bool / bitwise helpers built on nand -----
+\ All derived because nand is the only logical primitive in the seed.
+
+\ and ( a b -- a&b ) = ~~(a&b) = nand of nand-of-itself
+: and  nand dup nand ;
+
+\ or  ( a b -- a|b ) via De Morgan: ~(~a & ~b)
+: or   dup nand swap dup nand nand ;
+
+\ over ( a b -- a b a )  copy second-from-top to top.
+\ Standard Forth idiom, missing from our seed primitives.
+: over  >r dup r> swap ;
+
+\ - ( a b -- a-b )  subtract via 2's complement (we have + and nand).
+\ Used by classifier helpers and the local rel32 CALL encoder below.
+: -  dup nand 1 + + ;
+
+\ 1+ ( n -- n+1 )   1- ( n -- n-1 )  Step by one: the commonest arithmetic
+\ in the C compiler (pointers, counters, lengths), so it gets a name.
+: 1+  1 + ;
+: 1-  1 - ;
+
+```
+
+</details>
+
+## Writing a number in four bytes
+
+`die` pads the arguments to the seed's `syscall6` and calls exit.
+Before we write code for `half`, look for `,4` below. It writes four
+bytes, low byte first. Each unsigned division by 256 discards the byte
+just written. The pair of four-byte writes in the next section can thus
+represent any cell.
+
+The same division helps inspect a cell. Dividing by 2⁶³ leaves either 0
+or 1, the sign bit. That makes `0<` exact. For `a b <`, check that the
+mathematical difference `a − b` fits in a signed 64-bit cell first. The
+largest signed value minus negative one gives 2⁶³, which wraps to a cell
+with the sign bit set. This `<` would report true.
+
+<details>
+<summary>Source for system calls, comparisons and the four-byte writer</summary>
+
+```forth file=forth/010-lib.fth
+\ ===== Linux syscall wrappers (via syscall6 primitive) =====
+\ syscall6 ( a b c d e f n -- eax )  loads a..f into ebx/ecx/edx/esi/edi/ebp
+\ and n into eax, runs int 0x80 and answers eax sign-extended to a cell, so
+\ a failure is negative.  We pad with zeros for unused argument slots.
+\
+\ Linux i386 syscall numbers, which builder-hex0 answers too:
+\   exit=1  read=3  write=4  open=5  close=6  brk=45
+
+\ write ( fd buf count -- n )        SYS_write=4
+: write  0 0 0 4 syscall6 ;
+
+\ die ( n -- )  Exit with status n via SYS_exit=1.
+\ Used by the C compiler's error paths instead of inlining the full syscall.
+: die  0 0 0 0 0 1 syscall6 ;
+
+\ bye ( -- )  exit with status 0.
+: bye  0 die ;
+
+\ ===== Character classification helpers =====
+\ All return -1 if true, 0 if false (Forth boolean convention).
+\ Approach: just hard-code the literal byte values and use 0= equality chains.
+\ (char / [char] come later, in the section on immediate words, so these
+\ few spell their ASCII codes in decimal.)
+
+\ digit? ( c -- flag )  true if c is in '0'..'9' (ASCII 48..57)
+\ Approach: compute (c-48)/10.  If c<48 the subtract underflows to a huge
+\ unsigned, /10 is huge, 0= is 0.  If c in 48..57, (c-48)/10 = 0, 0= is -1.
+\ If c >= 58, (c-48)/10 >= 1, 0= is 0.  ✓
+: digit?  48 - 10 / 0= ;
+
+\ alpha-lower? ( c -- flag )  true if c is 'a'..'z' (97..122)
+\ Same trick: (c-97)/26 = 0 iff c in 97..122.
+: alpha-lower?  97 - 26 / 0= ;
+
+\ alpha-upper? ( c -- flag )  true if c is 'A'..'Z' (65..90)
+: alpha-upper?  65 - 26 / 0= ;
+
+\ ===== Comparison operators =====
+\ All return -1 (true) / 0 (false), Forth boolean convention.
+
+\ true ( -- -1 )  the canonical true flag, all 64 bits set.  The decimal
+\ literal parser is unsigned-only, so -1 cannot be written as a number;
+\ `0 0=` manufactures it (0 is zero, so 0= answers -1).
+: true  0 0= ;
+
+\ = ( a b -- f )  -1 if a = b, else 0.  Equal iff (a - b) = 0.
+: =   - 0= ;
+
+\ <> ( a b -- f )  inverse of =.
+: <>  = 0= ;
+
+\ 2^63 ( -- 2^63 )  9223372036854775808 = 0x8000000000000000, the sign bit
+\ of a 64-bit signed integer.  The literal round-trips through the seed's
+\ number because it accumulates in an unsigned 64-bit register.
+: 2^63  9223372036854775808 ;
+
+\ 0< ( n -- f )  -1 if n is signed-negative (bit 63 set), else 0.
+\ Strategy: the seed's `/` is unsigned (DIV instruction).  A value with
+\ bit 63 set, divided by 2^63, yields exactly 1; any non-negative value
+\ yields 0.  Then `0= 0=` canonicalises (1 -> -1, 0 -> 0).
+: 0<  2^63 / 0= 0= ;
+
+\ < ( a b -- f )  signed less-than: a < b iff (a - b) is negative.
+\ Domain: exact only while a - b fits in 64 signed bits, i.e. when a and b
+\ are less than 2^63 apart — always so for operands of the same sign, and
+\ for every size, count, offset and character the compiler compares.
+\ Outside it the subtraction wraps: MAX-INT -1 < answers -1 (true).
+: <   - 0< ;
+
+\ > ( a b -- f )  signed greater-than: b < a.  Same domain as <.
+: >   swap < ;
+
+\ ===== Stack shuffles =====
+\ Standard Forth stack-manipulation words built on the seed primitives
+\ swap, dup, drop, >r, r>, plus over (defined above).
+
+\ nip ( a b -- b )  drop second-from-top.
+: nip   swap drop ;
+
+\ 2dup ( a b -- a b a b )  duplicate the top pair.
+: 2dup  over over ;
+
+\ 2drop ( a b -- )  drop the top pair.
+: 2drop drop drop ;
+
+\ ===== 4-byte little-endian writer =====
+\ ,4 ( v -- )  emit low 4 bytes of v at HERE in LE order.
+\ Used by call, (rel32) and any Forth-level code emitter that needs
+\ compact little-endian immediates.
+: ,4
+  dup c,                       \ byte 0
+  256 / dup c,           \ byte 1
+  256 / dup c,           \ byte 2
+  256 / c, ;             \ byte 3
+
+```
+
+</details>
+
+## The bytes of half
+
+In `: constant : push-body, 0 state ! ;` the inner colon compiles as a
+call. When `constant` runs, that call consumes the name `half`, builds
+its header and enters compile mode. `push-body,` takes the waiting 21
+and writes the body. `0 state !` restores interpretation so the next
+token can run.
+
+| Byte offsets from the new header | Contents |
+|---|---|
+| 0–9 | Link, flags and name length |
+| 10–13 | The four bytes of `half` |
+| 14–21 | Make room for a cell and save the previous top |
+| 22–26 | `B8 15 00 00 00` loads the low half of 21 into `eax` |
+| 27–31 | `BA 00 00 00 00` loads the high half into `edx` |
+| 32–34 | `C2 04 00` returns |
+
+<details>
+<summary>Source for immediate words, constants, calls and characters</summary>
+
+```forth file=forth/010-lib.fth
+\ ===== immediate flag toggle =====
+\ immediate ( -- )  Set the IMMEDIATE bit in the flags byte of the most-recent
+\ dict entry.  An immediate word executes at compile time even when STATE=1
+\ (inside : ... ;).  Mirrors the manual `01` flags byte on `;` in 000-seed.hex0.
+\
+\ Layout reminder: a dict entry is  link(8) flags(1) name-len(1) name(N) body.
+\ The library defines latest as state 8 +. The cell there points to
+\ the newest header. Its flags byte follows the eight-byte link.
+: immediate  latest @ 8 + 1 swap c! ;
+
+\ ===== the push body: constant (and create / variable, further below) =====
+\ constant is defined early so branch-xt/0branch-xt can use it: the
+\ control-flow combinators below need the xts of branch/0branch, and
+\ hard-coding them as numeric literals would break every time
+\ 000-seed.hex0's dictionary layout changes; instead, resolve them at load
+\ time via `'` (tick), captured into a constant.
+\
+\ A word that pushes one value has a 21-byte runtime body:
+\   83 EE 08             sub esi, 8       ; make data-stack room
+\   89 06                mov [esi], eax   ; spill old TOS, low half
+\   89 56 04             mov [esi+4], edx ; and high half
+\   B8 <imm32>           mov eax, V's low half
+\   BA <imm32>           mov edx, V's high half: the new TOS
+\   C2 04 00             ret 4
+\ constant, create and variable all lay it down; they differ only in V
+\ and in what follows the ret.
+
+\ ret, ( -- )  emit C2 04 00, `ret 4`: return, and drop the zero the call
+\ pushed above the return address (call, below).
+: ret,
+  194 c, 4 c, 0 c, ;               \ C2 04 00  ret 4
+
+\ push-imm64, ( v -- )  emit the 18 bytes that push v: the body minus ret.
+: push-imm64,
+  131 c, 238 c, 8 c,               \ 83 EE 08  sub esi, 8
+  137 c, 6 c,                      \ 89 06  mov [esi], eax
+  137 c, 86 c, 4 c,                \ 89 56 04  mov [esi+4], edx
+  184 c, dup ,4                    \ B8  mov eax, imm32  (v's low half)
+  256 / 256 / 256 / 256 /          \ shift right 32
+  186 c, ,4 ;                      \ BA  mov edx, imm32  (v's high half)
+
+\ push-body, ( v -- )  emit the whole 21-byte body of a word that pushes v.
+: push-body,  push-imm64, ret, ;
+
+\ constant ( v "name" -- )  define name as a word that pushes v.
+\ `:` parses the name, builds the header and sets STATE=1; we emit the body
+\ by hand and set STATE back to 0 (a `;` here would end constant itself).
+: constant  : push-body, 0 state ! ;
+
+\ ===== call, and character literals =====
+
+\ call, ( target -- )  Emit a 7-byte call to absolute `target` at HERE:
+\ push 0, then CALL rel32.  The zero is the high half of the return cell
+\ and the CALL's return address its low half, so r> takes a whole cell;
+\ ret, drops the zero again.  rel32 = target - (HERE + 7).  After
+\ `232 c,` HERE points at the rel32's first byte and HERE+4 points just
+\ past the CALL — so rel32 = target - (HERE_now + 4).
+\ Kept here so [char] and the control-flow combinators do not need another
+\ assembler layer.
+: call,
+  106 c, 0 c,            \ 6A 00  push 0
+  232 c, here 4 + - ,4 ; \ E8  call rel32  (rel32 = target - (HERE+4))
+
+\ char ( "tok" -- c )  read the next token and push its first byte.
+: char  token drop c@ ;
+
+\ Characters char cannot quote, or that would start a comment where a
+\ later word quotes them.  The reader never makes a token of whitespace, a
+\ token that is exactly \ starts a comment, and the outer interpreter
+\ below takes one that is exactly ( as a comment too.
+9 constant tab
+10 constant nl
+32 constant bl
+40 constant lparen                    \ (
+92 constant backslash
+
+```
+
+</details>
+
+## Check the size
+
+Replace the job with `here 21 constant half here swap - die`. Predict
+its exit status, then change only the name from `half` to `answer`.
+Which bytes move?
+
+<details>
+<summary>Hint and answer</summary>
+
+The two reads of `here` bracket the definition. Subtraction after `swap`
+gives the second address minus the first. The result is 35 for `half`
+and 37 for `answer`. The extra name bytes shift the start of the code.
+Its length stays 21 bytes. A later compiler can change that length
+while keeping the word's effect on the stack.
+
+</details>

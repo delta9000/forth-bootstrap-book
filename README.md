@@ -1,108 +1,91 @@
-# forth-bootstrap
+# Forth bootstrap
 
-**Read the bytes. Build the tools. Follow the chain to Linux.**
+[Start reading](book/start.md) · [Run the compiler](book/load.md) ·
+[Compare the two builds](book/tinycc.md) · [Contents](book/SUMMARY.md)
 
-This is the literate book of
-[forth-bootstrap](https://github.com/delta9000/forth-bootstrap): a
-1,772-byte Forth, its Forth library, a C compiler written in that Forth,
-and the tools that carry the route through GCC to Linux. The book
-connects the actual source to worked traces, runnable checkpoints, and
-exercises with feedback. The separate M1/hex2 assembler remains covered
-by an [assembler regression check](book/26-m1-and-hex2.md), outside the
-book's teaching route.
+How can you build a C compiler when you have none? Follow one value
+through a 1,191-byte i386 Forth, the library it loads, and a C compiler
+written in that Forth. Follow the same compiler into the build of
+TinyCC 0.9.26. The last chapter shows where this route first agrees
+with live-bootstrap's published bytes and what that comparison leaves open.
 
-[Read the book](https://delta9000.github.io/forth-bootstrap-book/) ·
-[Why this book exists](book/00-introduction.md) ·
-[Start with your first word](book/01-reading-the-book.md) ·
-[Open the workshop](book/labs.md)
+This edition follows the exact [forth-bootstrap](forth-bootstrap)
+commit recorded by the submodule. The
+[previous edition](https://github.com/delta9000/forth-bootstrap-book/tree/cf362a1fb49f7d119d10e33abe91a1469d00ff18)
+keeps its own x86-64 sources, labs and route through GCC to Linux.
 
-The four parts cover the seed's machine code, the Forth library, the C
-compiler, and the bootstrap through GCC and the K0/K1 guest kernels.
-Start in order to understand the whole construction, or use the
-[focused reading routes](book/63-concepts.md#focused-reading-routes) for compiler mechanisms and bootstrap evidence. Basic
-shell use and the ability to follow a short function are enough to begin;
-the book introduces Forth and assembly notation as they become necessary.
+## Run the first example
 
-## Run your first word
-
-Use Linux x86-64, Bash, and ordinary shell utilities. From the book
-repository root, initialize the pinned source and its vendor checkouts:
+Start in this repository on Linux x86-64 with Bash, Git and coreutils.
+The host assembler is an AMD64 program. Its output requires i386
+execution. These are the only nested checkouts the book tests need.
 
 ```sh
-git submodule update --init --recursive
+git submodule update --init forth-bootstrap
+git -C forth-bootstrap submodule update --init vendor/stage0-posix
+git -C forth-bootstrap/vendor/stage0-posix submodule update --init bootstrap-seeds
 ```
 
-Build the seed, define `hello`, and call it. This block keeps your shell
-in the book root afterward:
+[Two ways to get 42](book/start.md) builds the seed and runs a Forth
+file. The compiler exercises use the same seed, then run the i386
+executables it writes. The last chapter gives separate instructions
+and prerequisites for the host replay and the full builder-hex0 boot.
+
+## Check the edition
+
+Use Python 3.11+, Node.js 22+, GNU binutils and the tools above.
+Run from the book root.
 
 ```sh
-(
-  set -euo pipefail
-  cd forth-bootstrap
-  ./seed/build.sh
-  printf '%s\n' ': hello [lit] 72 emit [lit] 105 emit [lit] 10 emit ; hello bye' | ./seed-forth
-)
-```
-
-The build reports 1,772 bytes; the new word prints `Hi`. Chapter 1
-explains the command, and Chapters 8–12 explain how the seed reads,
-compiles, and executes it.
-
-The [optional lab companion](book/labs.md) uses Python 3 to show and run
-short checkpoints directly from the chapters. Begin with `hello`; return
-to the companion when you want another milestone.
-
-## Build and check the book
-
-Publication verifies that canonical source fences (`file=` and `chunk=`)
-reassemble the 34 book-taught files in `tools/canonical-sources.txt` byte
-for byte. This scope excludes `forth/130-asm.fth`, which stays in the
-pinned source checkout and is exercised by the assembler regression
-check. Regression, citation, index, example and link checks complement
-that source check:
-
-```sh
-./check.sh
 ./check.sh --static
-mdbook build                            # mdBook 0.5.4; writes docs/
+./check.sh
+```
+
+By default the checkout must match the indexed submodule commit, with
+no changes to tracked files. The static check runs regression tests,
+reconstructs source, checks local links and validates example declarations. The full check also
+assembles the seed, verifies its SHA-256 pin, compares the handwritten
+machine code with GNU as, and runs every marked example. If the kernel
+lacks IA32 support, use `I386_RUNNER=qemu-i386 ./check.sh` with QEMU
+user mode. This can take several minutes. Neither check builds TinyCC,
+replays live-bootstrap or boots a kernel.
+
+- `tools/tangle.sh status` lists the checked files. `tools/tangle.sh
+  extract DIR` reconstructs them from the chapters in `book/SUMMARY.md`
+  order. Use a fresh destination. The seed uses named chunks so it can be
+  taught out of file order. All other files concatenate their `file=`
+  listings. Every byte, including comments and line endings, must match.
+- `forth/layers.fth` supplies the compiler inventory. The check also
+  accounts for every numbered source in `seed/`, `forth/` and `cc/`,
+  the load list itself and the two pairs of jobs and drivers.
+- A fence marked `example=seed` or `example=library` runs as a named
+  file. For `example=compiler` the checker compiles C, then runs the
+  result. It compares status and both output streams. Refusals must
+  report the specified code and line and leave no output file.
+  Selected ELF offsets are checked against the worked traces. Shell
+  instructions and unmarked fragments are for the reader.
+- To test an edit before moving the pin, run
+  `FORTH_BOOTSTRAP=/path/to/forth-bootstrap ./check.sh`. Update the
+  quoted files, dependent traces and examples together. Commit the
+  source first, update the book's submodule to that commit, then run the
+  checks without the override. Publish the source commit before the book
+  so a fresh checkout can retrieve it.
+
+## Render and package
+
+Use mdBook 0.5.4, as in the Pages workflow.
+
+```sh
+mdbook build
 python3 tools/check-links.py --html docs
 python3 tools/check-highlighting.py --html docs
-python3 tools/package-book.py            # Python 3.11+; writes the offline ZIP
+python3 tools/package-book.py
 ```
 
-`./check.sh` checks against the `forth-bootstrap` submodule, or against
-another checkout named by `FORTH_BOOTSTRAP=/path/to/forth-bootstrap`. It
-needs Bash, Python 3.11 or newer, Node.js 22 or newer, coreutils and awk;
-selected seed-pipeline examples
-run `seed-forth`, which `check.sh` builds first using its pinned vendored
-hex0-seed. The checker reports executed, skipped and unselected blocks;
-it does not run every shell checkpoint or verify every displayed
-transcript. Long compiler-chain and QEMU runs remain separate, explicit
-tasks. Full logs are retained in CI.
+Extract `dist/forth-bootstrap-book.zip` and open
+`forth-bootstrap-book/index.html` offline. The manifest records the
+book revision, source pin and file hashes. The [theme notes](theme/README.md)
+explain highlighting, copying and keyboard access.
 
-For prose-only work, `./check.sh --static` runs the structural checks
-without executing the seed. Use the full check and the affected chapter's
-checkpoint when changing examples. The
-[editorial notes](book/65-editorial-notes.md) explain source fidelity,
-chapter conventions, and evidence to retain.
-
-Forth listings use the pinned seed's own token rules: definition names,
-comma-suffixed control words, `[lit]` decimal operands, character/string
-operands, and comments have distinct styles. The local highlighter preserves
-copied source, supports all five reading themes, and needs no network. Its
-contrast and DOM tests run in `./check.sh`; the rendered-asset check above
-also executes mdBook's bundled highlighting setup before testing the Forth
-extension. These automated checks do not replace browser or screen-reader QA.
-The [highlighter notes](theme/README.md) describe the supported dialect and
-excerpt-context limits.
-
-The offline edition is `dist/forth-bootstrap-book.zip`. Extract it and
-open `forth-bootstrap-book/index.html`; fonts, search, and reading assets
-are included. Its manifest records the source pin, working-tree state,
-and SHA-256 hashes. Packaging requires Python 3.11 or newer and a fresh
-mdBook render. CI retains the ZIP as a downloadable build artifact.
-
-The book's text is under [CC BY 4.0](LICENSE-CC-BY-4.0); its code,
-including the listings quoted from forth-bootstrap, is under the
-[MIT License](LICENSE). The book and project grew out of seed-forth;
-Appendix C records the historical routes that remained there.
+Text is [CC BY 4.0](LICENSE-CC-BY-4.0). Code and quoted sources are
+[MIT](LICENSE).

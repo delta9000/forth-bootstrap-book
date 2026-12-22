@@ -1,53 +1,55 @@
 # Seed-Forth highlighting
 
-`forth-highlight.js` is a small, local DOM highlighter for the source pin in
-this book. mdBook 0.5.4 bundles highlight.js 10.1.1 without Forth support.
-The extension runs after mdBook's normal highlighting, only on
-`pre > code.language-forth`. It does not replace highlight.js, infer Forth
-from unlabeled text, rewrite fences, or change copied source. All generated
-markup is made with DOM text nodes, never interpolated HTML.
+mdBook 0.5.4 bundles highlight.js 10.1.1 without Forth support.
+`forth-highlight.js` runs after mdBook's highlighter and touches only
+`pre > code.language-forth`. It builds spans with DOM text nodes so that
+copied source keeps its original text, including characters such as
+`<` and `&`.
 
-## Dialect contract
+## Which reader is active?
 
-The scanner follows `seed/000-seed.hex0`'s `read_word` and
-`parse_decimal_code` and the source-reading words in `forth/010-lib.fth`,
-`cc/020-cc-arena.fth`, `cc/050-cc-lex.fth` and `cc/100-cc-expr.fth`:
+mdBook carries a fence's attributes into the code element's classes.
+The class `example=seed` selects the seed's vocabulary and unsigned
+ASCII decimal numbers. Other Forth listings use the library vocabulary,
+including decimal numbers with an optional minus sign and hexadecimal
+numbers prefixed by `$`. The scanner recognizes a numeric name defined
+earlier in the same listing. In `: 21 9 ; 21`, the final `21` calls a word.
 
-- Only space, tab, CR and LF split tokens; dictionary matching is case-sensitive.
-- Exact tokens `\` and `(` start comments. Line comments end at LF;
-  parenthesized comments end at the first `)`, without nesting.
-- Only an unsigned ASCII-decimal operand of `[lit]` is numeric syntax.
-  Bare `123`, `1+`, `2^63`, `0branch-xt`, signs and hex notation are not numbers.
-- `[char]` consumes one token. Interpreted `char`, `s,`, `kw,` and `token`
-  also consume one token; quotes and backslashes within that token are data.
-  There is no invented `s"`/`."` grammar, escape syntax or base-switch syntax.
-- `:`, `constant`, `create`, `variable`, `defer` and `code:` identify a
-  following definition name when interpreted. Tick and `is` identify one
-  reference; `cc-binop,` identifies two. Comments may intervene.
-- `if,`/`else,`/`then,`, `begin,`/`while,`/`repeat,`/`until,`/`again,`,
-  `exit,`, `branch` and `0branch` are exact control-word matches. A compiler
-  word such as `cc-parse-if` remains an ordinary word.
+The rules come from `seed/SPEC.md` §7.3, `forth/010-lib.fth` and the
+compiler's source readers.
 
-Inside a colon definition, ordinary source-reading words are compiled calls;
-their next source token is not an operand. `[lit]` and `[char]` still consume
-operands. Thus `: constant : push-body, ... ;` does not invent a definition
-named `push-body,`, and `[char] ;` does not terminate the current definition.
+- Bytes 0x01 through 0x20 separate tokens. Names are case-sensitive.
+  A standalone `\` starts a comment ending at LF or end of input.
+- The library's `read-token` also skips a standalone `(` through the first
+  `)` byte. The seed's `token` leaves the parenthesis intact. This matters
+  even in library code. For example, `char (` takes the character `(`.
+- In interpretation mode, `:`, `constant`, `create`, `variable`, `defer` and
+  `code:` introduce names. Tick and `is` read one reference each.
+  `cc-binop,` reads two. The scanner marks the single token read by
+  `char`, `s,`, `kw,`, `token` or `include` as data.
+- Inside a definition, these ordinary readers compile calls. The
+  immediate words `[char]` and `[lit]` consume operands in either mode.
+  `[char] ;` quotes the semicolon. `[lit]` requires unsigned decimal even
+  where a bare `-1` or `$41` would work.
+- In `c{ ... }` and `x{ ... }`, each data token consists of one or more
+  pairs of hexadecimal digits. The library and C compiler send the
+  resulting bytes to different places. Both readers accept comments.
 
-A body excerpt with an unquoted `;` before any opening `:` starts in
-compile context. Otherwise an excerpt starts in interpret context. This is a
-bounded lexical heuristic for the book's current excerpts, not a Forth
-interpreter: arbitrary `STATE` writes, redefined immediate words and new custom
-source readers cannot be inferred. For example, standalone `' ;` is ambiguous
-without surrounding context. Binary/NUL input is outside this text grammar.
-When changing the source pin or adding a new source reader, update the rules
-and fixtures together. Source reconstruction remains the independent authority.
+Each listing starts in interpretation mode. An excerpt that starts in
+the middle of a definition can therefore miscolor an operand. The
+library listings use one vocabulary even in the preamble that the seed
+reads before the handover to `interpret`. Highlighting cannot establish
+whether a word is available yet, run user-defined readers, track arbitrary
+writes to `STATE`, or diagnose invalid input. Binary input with NUL
+bytes is outside the scanner's scope. Source reconstruction and execution
+are separate checks.
 
 ## Presentation and checks
 
-Definitions and control words are bold; comments are italic, so some structure
-also survives monochrome printing. Light/rust and coal/navy/ayu have separate
-explicit palettes; every small-text foreground exceeds WCAG's 4.5:1 contrast
-threshold against its listing background. Print uses dark text on white.
+Bold definitions and control words and italic comments retain structure
+in monochrome. Light/rust and coal/navy/ayu have separate palettes. Tests
+check every foreground against its background at WCAG's 4.5 to 1 threshold
+for small text. Print uses dark text on white.
 Aligned source scrolls horizontally on narrow screens; overflowing listings
 get a keyboard tab stop that is removed when the listing fits. Print softly
 wraps long lines. In `reader.js`, unmodified Left/Right events from any fenced
@@ -62,8 +64,7 @@ Run `./check.sh`, `mdbook build`, and
 script order/assets, source-to-HTML Forth coverage and the bundled highlight.js
 setup, then tests DOM preservation and repeat highlighting on the rendered
 listings including the print edition. It also executes the rendered mdBook
-chapter-navigation handler before the rendered reader script: the regression
-reproduces the original conflict, then checks event propagation, native-default
-preservation, scroll bounds, other languages, modifiers and outside-code arrows.
-These are code/DOM and calculated-color
-checks, not screenshots, measured layout, printed output or screen-reader tests.
+chapter-navigation handler before the rendered reader script. This reproduces
+the original conflict, then checks event propagation, native defaults,
+scroll bounds, other languages, modifiers and arrows outside listings.
+Layout, printed output and screen-reader behavior need separate review.
