@@ -7,24 +7,99 @@ a C object needs, ask about its **type**.
 ## Count bytes on the target
 
 This compiler uses ILP32. An `int`, a `long` and a pointer each occupy
-four bytes in a C object. A `long long` occupies eight. The letters in
-the source matter even when the values agree. For example,
-`cc-integer-literal-type` gives `42` type `int` and `42LL` type
-`long long`.
+four bytes in a C object. A `long long` occupies eight.
 
-For simple types, `ty-make` packs the base kind and the number of pointer
-levels into a cell. The base kind `ty-int` is 2. In hexadecimal,
-`int` becomes `0x00020000` and `int *` becomes `0x00020001`.
-`ty-size` first checks the low byte for a pointer. That explains why a
-`long long *` still occupies four bytes.
+There are two questions in `int main(void) { return 42; }`.
+What is the type of the expression `42`? What type did `main` promise
+to return? Here both answers are `int`. Replace `42` with `42LL` and
+only the first answer changes. The compiler must remember both so it
+can convert the result on the way out.
+
+Think back to the spelling the lexer saved. `cc-integer-literal-type`
+sees no suffix on `42`, and 42 fits in a signed 32-bit integer.
+That selects `ty-int`. The parser saves the result in
+`cc-last-expr-type`. The declared return type lives separately in
+`cc-native-return-type`.
+
+## Fit a type in one cell
+
+How could we distinguish `int`, `int *` and `int **` using the
+same base code for all three? Reserve part of the cell for the number
+of stars. In this compiler `ty-int` is 2 and the number of pointer
+levels goes on top of the stack.
+
+```forth excerpt=cc/060-cc-types.fth lines=53-54
+: ty-make
+  swap [lit] 65536 *  swap +  ;               \ (base << 16) | ptr-depth
+```
+
+For `int *` start with `2 1`. After `swap` the stack is `1 2`.
+Multiplying the 2 by 65,536 moves it sixteen bits to the left. The
+last `swap +` adds 1, giving `0x00020001`. With no stars the code for
+`int` is `0x00020000`. Both codes describe four-byte objects here.
+
+Predict the code for `int **`. If we made its base type `long long`
+instead, would the pointer need more space?
+
+<details>
+<summary>Check the two decisions</summary>
+
+The two stars give `0x00020002`. The low byte is nonzero, so
+`ty-size` returns four before it has to examine the base type. The
+object at the far end of two dereferences can grow to eight bytes
+while each pointer stays four.
+
+</details>
 
 A struct also needs a **descriptor**, a record of its layout. The
 descriptor's address stays fixed in the arena. Its table of fields
 can grow and move. After an append, look up a field again through
 `cc-sd-field-rec` to get its current address.
 
+## Find the visible declaration
+
+A name like `main` reaches the lexer as a slice of source text. To
+remember that it names a function returning `int`, the compiler assigns
+it a symbol ID. The same ID indexes the name, kind, type and value in
+separate arrays. For a defined function that value is its address in
+the future program.
+
+A hash selects a short list of candidates. `cc-sym-find` checks the
+length and bytes of each live candidate, newest first. This order matters
+when two declarations have exactly the same name.
+
+```c example=compiler status=7
+int main(void) {
+    int x = 42;
+    if (x) { int x = 7; return x; }
+    return x;
+}
+```
+
+Which `x` does each `return` read? Separate what the compiler sees
+from the branch the program takes.
+
 <details>
-<summary>cc/060-cc-types.fth · Sizes, literal types and struct descriptors</summary>
+<summary>Trace the two scopes</summary>
+
+At `if (x)` the outer `x` is visible. Entering the block saves the symbol
+count. The next declaration adds a newer `x`, so the first `return` reads
+the inner one. At `}`, `cc-scope-pop` unlinks the new entry, exposing the
+outer `x` for the last `return`. The compiler emits both returns. At run
+time 42 is nonzero, so the first one runs and the status is 7.
+
+</details>
+
+The parser now has a type for `42`. The next question is how to
+[put that value into the executable](cc-output.md#carry-a-value-in-two-registers).
+
+## Source for types and symbols
+
+<details>
+<summary>cc/060-cc-types.fth · Types</summary>
+
+<details>
+<summary>Type codes, sizes and integer literals · lines 1–184</summary>
 
 ```forth file=cc/060-cc-types.fth
 \ 060-cc-types.fth — C type encoding for the C-subset compiler.
@@ -211,6 +286,14 @@ variable cc-literal-long
   cc-literal-long @ if, ty-ulong else, ty-uint then,
   [lit] 0 ty-make ;
 
+```
+
+</details>
+
+<details>
+<summary>Struct descriptors and fields · lines 185–299</summary>
+
+```forth file=cc/060-cc-types.fth
 \ ===========================================================================
 \ Struct descriptor accessors.
 \ ===========================================================================
@@ -330,42 +413,10 @@ variable cc-sd-grow-desc
 
 </details>
 
-## Find the visible declaration
-
-A name like `main` reaches the lexer as a slice of source text. To
-remember that it names a function returning `int`, the compiler assigns
-it a symbol ID. The same ID indexes the name, kind, type and value in
-separate arrays. For a defined function that value is its address in
-the future program.
-
-A hash selects a short list of candidates. `cc-sym-find` checks the
-length and bytes of each live candidate, newest first. This order matters
-when two declarations have exactly the same name.
-
-```c example=compiler status=7
-int main(void) {
-    int x = 42;
-    if (x) { int x = 7; return x; }
-    return x;
-}
-```
-
-Which `x` does each `return` read? Separate what the compiler sees
-from the branch the program takes.
-
-<details>
-<summary>Trace the two scopes</summary>
-
-At `if (x)` the outer `x` is visible. Entering the block saves the symbol
-count. The next declaration adds a newer `x`, so the first `return` reads
-the inner one. At `}`, `cc-scope-pop` unlinks the new entry, exposing the
-outer `x` for the last `return`. The compiler emits both returns. At run
-time 42 is nonzero, so the first one runs and the status is 7.
-
 </details>
 
 <details>
-<summary>cc/070-cc-sym.fth · Symbol lookup and scope boundaries</summary>
+<summary>cc/070-cc-sym.fth · Symbols, name lookup and scopes</summary>
 
 ```forth file=cc/070-cc-sym.fth
 \ 070-cc-sym.fth — symbol table for the C-subset compiler.

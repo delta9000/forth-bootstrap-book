@@ -1,6 +1,7 @@
 # Forth bootstrap
 
-[Start reading](book/start.md) · [Run the compiler](book/load.md) ·
+[Start reading](book/start.md) · [Map of the bootstrap](book/start.md#the-whole-bootstrap-on-one-page) ·
+[Follow 42 through the compiler](book/load.md#follow-42-from-text-to-exit-status) ·
 [Compare the two builds](book/tinycc.md) · [Contents](book/SUMMARY.md)
 
 How can you build a C compiler when you have none? Follow one value
@@ -8,6 +9,11 @@ through a 1,020-byte i386 Forth, the library it loads, and a C compiler
 written in that Forth. Follow the same compiler into the build of
 TinyCC 0.9.26. The last chapter shows where this route first agrees
 with live-bootstrap's published bytes and what that comparison leaves open.
+
+If you can read a short C function, you can follow the main text with
+the full listings closed. Try each prediction before opening its answer.
+The short Forth excerpts show the decisions behind the examples. The
+full listings let you reconstruct the files that made them.
 
 This edition follows the exact [forth-bootstrap](forth-bootstrap)
 commit recorded by the submodule. The
@@ -55,6 +61,9 @@ replays live-bootstrap or boots a kernel.
   order. Use a fresh destination. The seed uses named chunks so it can be
   taught out of file order. All other files concatenate their `file=`
   listings. Every byte, including comments and line endings, must match.
+  A short `excerpt=` block must repeat the exact lines named in its
+  caption. For example, `lines=355-368` includes both endpoints,
+  counting from one. Excerpts contribute no bytes to the file.
 - `forth/layers.fth` supplies the compiler inventory. The check also
   accounts for every numbered source in `seed/`, `forth/` and `cc/`,
   the load list itself and the two pairs of jobs and drivers.
@@ -63,8 +72,9 @@ replays live-bootstrap or boots a kernel.
   result. It compares status and both output streams. Use `hex=` for
   raw bytes such as the call in `twice`. Refusals must
   report the specified code and line and leave no output file.
-  Selected ELF offsets are checked against the worked traces. Shell
-  instructions and unmarked fragments are for the reader.
+  Selected ELF offsets are checked against the worked traces. The
+  check compares all 226 bytes of the `return 42;` and `return 298;` files.
+  Shell instructions and unmarked fragments are for the reader.
 - To test an edit before moving the pin, run
   `FORTH_BOOTSTRAP=/path/to/forth-bootstrap ./check.sh`. Update the
   quoted files, dependent traces and examples together. Commit the

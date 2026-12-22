@@ -17,8 +17,108 @@ puts the first instruction at offset 84 (`0x54`) and the entry address
 at `0x08048054`. This instruction begins a small routine that will call
 `main`.
 
+## Finish a call after writing it
+
+The compiler emits the call before it knows the function's address.
+A **fixup** remembers where to fill in the missing number. For an i386
+`call rel32` that number is the signed distance in bytes from the end of
+the instruction to its target.
+
+Here are the file offsets in hexadecimal for our test job.
+
+| Offset | What goes there |
+|---|---|
+| `0x90` | `e8`, the call opcode |
+| `0x91` | Start of the four-byte field to patch |
+| `0x95` | First byte after the call |
+| `0xc0` | First instruction of `main` |
+
+Subtracting addresses cancels the common base. So `cc-patch-call-main`
+can use `0xc0 − 0x95 = 0x2b`. The bytes are `e8 2b 00 00 00` in file
+order. If you counted from the start of the field, where would the
+processor land?
+
 <details>
-<summary>cc/080-cc-elf.fth · ELF32 headers and size fields</summary>
+<summary>Check the destination</summary>
+
+The mistaken distance would be `0x2f`. Adding it to `0x95` lands at
+`0xc4`, four bytes into the function. The CPU always adds this distance
+to the address **after** the call.
+
+</details>
+
+## Carry a value in two registers
+
+An i386 register holds 32 bits. The compiler uses pairs, written high
+half first. The current result lives in `edx:eax`. For a narrow integer
+the unused high bits must agree with its type. An unsigned value extends
+with zero bits. A signed value extends by repeating its sign bit.
+
+Start with the simplest case. The parser has put 42 on the Forth
+data stack. We want to write a load instruction into the output
+buffer. Where should the four bytes of the number go?
+
+```forth excerpt=cc/090-cc-emit.fth lines=245-247
+: cc-emit-mov-edx:eax-imm32
+  x{ b8 } cc-emit-4le                             \ mov eax, imm32
+  x{ 99 } ;                                       \ cdq
+```
+
+The word `x{` uses the [same hex reader as `c{`](control.md#where-the-bytes-go).
+It sends each byte to `cc-emit-byte`. That word stores the byte at
+`cc-out-buf + cc-out-pos` and advances the position by one.
+
+Read this definition at three different times.
+
+1. **Loading the compiler.** The Forth reader sees `x{ b8 }`. It
+   compiles code that will append the byte `b8` when this word runs.
+2. **Compiling C.** The word runs. It appends `b8` at offset `0xcc`.
+   `cc-emit-4le` consumes 42 and writes its four low bytes, least
+   significant first. Finally the word appends `99`.
+3. **Running the result.** The processor reads `b8 2a 00 00 00` as
+   “load 42 into `eax`.” It reads `99` as `cdq`, which copies the sign
+   bit of `eax` across `edx`. The pair is now `00000000:0000002a`.
+
+The Forth word has finished after six bytes. In the
+[bytes we inspected](load.md#follow-42-from-text-to-exit-status)
+there are **two** copies of `99`. Who wrote the second? Keep that
+question open until we reach the return statement.
+
+### When is the short load safe?
+
+The two digits of `42` give us a nonnegative value. So does the
+decimal spelling `2147483648`. If we put the latter into `eax` and
+ran `cdq`, the high half would become `ffffffff` because bit 31
+is set. We need a second load to put the correct high half in `edx`.
+
+```forth excerpt=cc/090-cc-emit.fth lines=258-263
+: cc-emit-mov-edx:eax-int
+  dup [lit] 2147483648 / if,
+    cc-emit-mov-edx:eax-imm64
+  else,
+    cc-emit-mov-edx:eax-imm32
+  then, ;
+```
+
+The division tests the value. For 42, `dup` keeps a copy for the
+writer and the quotient is zero, so `if,` takes the second path.
+Even `42LL` can use that short load. The C type and the number of
+instructions needed to form a value are separate decisions.
+
+An operation has to preserve this representation. To add two pairs,
+`cc-emit-add-edx:eax-ebx:ecx` adds the low halves first. If the sum
+overflows 32 bits, the processor sets its carry flag. The next instruction
+adds both high halves and that carry. Try adding one to
+`00000000:ffffffff` as a `long long`. The low half becomes zero and the
+carry makes the high half one.
+
+We've met the word that emits a load. Now find
+[the parser decision that calls it](cc-expressions.md#one-number-and-a-semicolon).
+
+## Source for the executable format and instructions
+
+<details>
+<summary>cc/080-cc-elf.fth · ELF headers and size fields</summary>
 
 ```forth file=cc/080-cc-elf.fth
 \ 080-cc-elf.fth — ELF32 header + program header of the output.
@@ -86,38 +186,11 @@ variable cc-bss-end-patch
 
 </details>
 
-## Finish a call after writing it
-
-The compiler emits the call before it knows the function's address.
-A **fixup** remembers where to fill in the missing number. For an i386
-`call rel32` that number is the signed distance in bytes from the end of
-the instruction to its target.
-
-Here are the file offsets in hexadecimal for our test job.
-
-| Offset | What goes there |
-|---|---|
-| `0x90` | `e8`, the call opcode |
-| `0x91` | Start of the four-byte field to patch |
-| `0x95` | First byte after the call |
-| `0xc0` | First instruction of `main` |
-
-Subtracting addresses cancels the common base. So `cc-patch-call-main`
-can use `0xc0 − 0x95 = 0x2b`. The bytes are `e8 2b 00 00 00` in file
-order. If you counted from the start of the field, where would the
-processor land?
+<details>
+<summary>cc/090-cc-emit.fth · Instruction writers</summary>
 
 <details>
-<summary>Check the destination</summary>
-
-The mistaken distance would be `0x2f`. Adding it to `0x95` lands at
-`0xc4`, four bytes into the function. The CPU always adds this distance
-to the address **after** the call.
-
-</details>
-
-<details>
-<summary>cc/090-cc-emit.fth · Relative branches, fixups, strings and global storage</summary>
+<summary>Register pairs, branches, strings and global storage · lines 1–216</summary>
 
 ```forth file=cc/090-cc-emit.fth
 \ 090-cc-emit.fth — code emission: branches and fixups, the globals' two
@@ -340,20 +413,8 @@ variable cc-bss-base-vaddr                       \ set by cc-finalize-globals
 
 </details>
 
-## Carry a value in two registers
-
-An i386 register holds 32 bits. The compiler uses pairs, written high
-half first. The current result lives in `edx:eax`. For a narrow integer
-the unused high bits must agree with its type. An unsigned value extends
-with zero bits. A signed value extends by repeating its sign bit.
-
-At offset `0xcc` in our program, `b8 2a 00 00 00` loads 42 into `eax`.
-The next byte, `99`, is `cdq`. It copies the sign bit of `eax` across
-`edx`. Now the pair is `00000000:0000002a`. A second `99` converts the
-result to the declared return type `int`, leaving it unchanged here.
-
 <details>
-<summary>cc/090-cc-emit.fth · Integer loads, stack operations, memory access and conversions</summary>
+<summary>Immediate loads, stack operations, memory access and conversions · lines 217–426</summary>
 
 ```forth file=cc/090-cc-emit.fth
 \ ===========================================================================
@@ -570,15 +631,8 @@ result to the declared return type `int`, leaving it unchanged here.
 
 </details>
 
-An operation has to preserve this representation. To add two pairs,
-`cc-emit-add-edx:eax-ebx:ecx` adds the low halves first. If the sum
-overflows 32 bits, the processor sets its carry flag. The next instruction
-adds both high halves and that carry. Try adding one to
-`00000000:ffffffff` as a `long long`. The low half becomes zero and the
-carry makes the high half one.
-
 <details>
-<summary>cc/090-cc-emit.fth · Register moves, arithmetic, comparisons and tests</summary>
+<summary>Register moves, arithmetic and division · lines 427–585</summary>
 
 ```forth file=cc/090-cc-emit.fth
 \ ===========================================================================
@@ -740,6 +794,14 @@ carry makes the high half one.
   x{ 89 d0 }                                      \ mov eax, edx
   x{ 31 d2 } ;                                    \ xor edx, edx
 
+```
+
+</details>
+
+<details>
+<summary>Comparisons, calls and function entry and return · lines 586–719</summary>
+
+```forth file=cc/090-cc-emit.fth
 \ ===========================================================================
 \ Comparisons of the pairs: the pair := 0 or 1.
 \ ===========================================================================
@@ -800,14 +862,6 @@ carry makes the high half one.
   x{ 0f b6 c0 }                                   \ movzx eax, al
   x{ 31 d2 } ;                                    \ xor edx, edx
 
-```
-
-</details>
-
-<details>
-<summary>cc/090-cc-emit.fth · Functions, globals, arguments and copies</summary>
-
-```forth file=cc/090-cc-emit.fth
 \ ===========================================================================
 \ Function prologue / epilogue
 \ ===========================================================================
@@ -883,5 +937,7 @@ carry makes the high half one.
   x{ 89 c7 }                                      \ mov edi, eax
   x{ b9 } cc-emit-4le ;                           \ mov ecx, imm32
 ```
+
+</details>
 
 </details>

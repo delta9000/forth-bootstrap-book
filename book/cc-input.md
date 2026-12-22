@@ -11,7 +11,105 @@ Three readers will handle them. The preprocessor expands names in the
 text, the lexer groups bytes into tokens, and the parser decides what the
 tokens mean together. Why keep the digits once the lexer knows the value?
 
-## Give the text a lifetime
+## Read just enough
+
+Count from zero in the line above. The `4` is at byte 24, the `2` at
+25 and the semicolon at 26. When the lexer stops reading a number,
+where should it leave the reader? If it silently discarded the
+semicolon, the statement parser would see the closing brace instead.
+
+The lexer can **look** at a byte with `cc-peek-char` and **take**
+it with `cc-next-char`. Start with zero, multiply by ten and add
+the value of each digit. Here is the entire decimal loop.
+
+```forth excerpt=cc/050-cc-lex.fth lines=267-278
+: cc-lex-number-dec
+  [lit] 0
+  begin,
+    cc-eof? 0=
+    cc-peek-char digit? and
+  while,
+    [lit] 10 *
+    cc-peek-char [char] 0 - +
+    cc-next-char drop
+  repeat,
+  tok-num !
+  tk-num tok-kind ! ;
+```
+
+In this definition `[lit] 10` supplies the number 10.
+The word `[char] 0` supplies the character code for the digit zero. Subtract
+that code from the code for `4` to get the number 4. The word
+`digit?` tests whether a byte is a decimal digit. The loop continues
+while we have input and the next byte passes that test.
+
+| Next byte | Value before | Action | Next position |
+|---|---:|---|---:|
+| `4` | 0 | Take it. Keep 0 × 10 + 4. | 25 |
+| `2` | 4 | Take it. Keep 4 × 10 + 2. | 26 |
+| `;` | 42 | Stop. Save 42 in `tok-num`. | 26 |
+
+`cc-next-char drop` advances the position and discards the copy of
+the byte we already inspected. The enclosing word `cc-lex-number` also
+handles suffixes and records where the spelling starts and ends.
+
+## Keep the right facts
+
+The lexer reuses a small set of cells. **Read the kind first.** That
+tells you which other cells describe this token. Reading new text can
+give an old field a different job.
+
+| Text | Kind | What to read |
+|---|---|---|
+| `return` | `tk-kw` | `tok-kw-id` is `kw-return`. |
+| `42` | `tk-num` | `tok-num` is 42. The spelling occupies two bytes. |
+| `;` | `tk-punct` | `tok-num` is now 59, the ASCII code for `;`. |
+
+Change `42` to `42U`. Which fields would tell the two tokens apart?
+
+<details>
+<summary>Check your prediction</summary>
+
+Both have kind `tk-num` and value 42. The second spelling has length
+three and ends with `U`. The compiler needs that letter to choose
+an unsigned type. It can recover it from the slice of `cc-src-buf`
+starting at `tok-str-addr` and extending for `tok-str-len` bytes.
+
+</details>
+
+## Give one token back
+
+The expression parser has a problem. After `42` it might see `+`,
+which would continue the expression, or `;`, which belongs to the
+statement. How could it look ahead without losing the next token?
+
+It already has the token in those cells. One more bit of information
+will do. **Is this token still waiting for someone to take it?**
+
+```forth excerpt=cc/050-cc-lex.fth lines=650-660
+: cc-next-token-keep
+  cc-tok-pending @ if,
+    [lit] 0 cc-tok-pending !
+  else,
+    cc-next-token
+  then, ;
+
+\ cc-putback-token ( -- )  Mark the current tok-* as still-pending so the
+\ next cc-next-token-keep returns it without advancing.
+: cc-putback-token
+  true cc-tok-pending ! ;
+```
+
+After reading the semicolon the byte position is 27. Putting it back
+sets the pending flag. The next `cc-next-token-keep` clears that flag
+and keeps the token. The position is still 27. This also works when
+several parts of the parser take turns looking at the same semicolon.
+
+## Where the text lives
+
+Why is it safe to save just an address and length for the spelling?
+Remember how the Forth reader could overwrite `dup` with `+`. The C
+lexer has a different arrangement.
 
 `tests/cc/job.fth` registers the C file by name. This matters on
 builder-hex0, where descriptor zero carries the boot commands.
@@ -26,8 +124,38 @@ gets a separate, larger buffer for the result. Once it finishes, the
 lexer can refer to any spelling by address and length for the rest of
 the compilation.
 
+## Follow a macro through two replacements
+
+A `#define` records a name and its replacement text. What number reaches
+the lexer in this version?
+
+```c example=compiler status=42
+#define ANSWER VALUE
+#define VALUE 42
+int main(void) { return ANSWER; }
+```
+
+`cc-pp-ident` finds `ANSWER` and `cc-pp-expand-object` scans its body
+again. That scan sees `VALUE`, which expands to `42`. The newlines from
+the two directives remain, so the function is still on line 3.
+
+What keeps `#define X X` from expanding forever? A macro is busy while
+the preprocessor scans its body. The inner `X` gets copied with a mark in
+a separate buffer that keeps that occurrence from expanding on a later
+scan. A fresh `X` elsewhere can still expand.
+
+Cover the macro definitions. At the moment the lexer reads `42`,
+how much of that history does it need? For this number it needs
+only the resulting spelling and value. Next, see how
+[the spelling decides the type](cc-types.md#count-bytes-on-the-target).
+
+## Source for input, preprocessing and tokens
+
 <details>
-<summary>cc/030-cc-io.fth · Input, source and output buffers</summary>
+<summary>cc/030-cc-io.fth · Input and output</summary>
+
+<details>
+<summary>Reading files and tracking the source position · lines 1–81</summary>
 
 ```forth file=cc/030-cc-io.fth
 \ 030-cc-io.fth — Input and source buffers, output-buffer emitter, file I/O
@@ -111,6 +239,14 @@ variable cc-ra-n
     1 cc-src-line +!
   then, ;
 
+```
+
+</details>
+
+<details>
+<summary>Writing and patching bytes, comparing names and loading files · lines 82–235</summary>
+
+```forth file=cc/030-cc-io.fth
 \ ===========================================================================
 \ B. Output buffer + ELF-aware emit helpers
 \ ===========================================================================
@@ -269,28 +405,13 @@ variable cc-input-count
 
 </details>
 
-## Follow a macro through two replacements
-
-A `#define` records a name and its replacement text. What number reaches
-the lexer in this version?
-
-```c example=compiler status=42
-#define ANSWER VALUE
-#define VALUE 42
-int main(void) { return ANSWER; }
-```
-
-`cc-pp-ident` finds `ANSWER` and `cc-pp-expand-object` scans its body
-again. That scan sees `VALUE`, which expands to `42`. The newlines from
-the two directives remain, so the function is still on line 3.
-
-What keeps `#define X X` from expanding forever? A macro is busy while
-the preprocessor scans its body. The inner `X` gets copied with a mark in
-a separate buffer that keeps that occurrence from expanding on a later
-scan. A fresh `X` elsewhere can still expand.
+</details>
 
 <details>
-<summary>cc/040-cc-prep.fth · Output, scratch space, macro storage and input regions</summary>
+<summary>cc/040-cc-prep.fth · Preprocessor</summary>
+
+<details>
+<summary>Output and scratch space · lines 1–186</summary>
 
 ```forth file=cc/040-cc-prep.fth
 \ 040-cc-prep.fth — the C preprocessor.
@@ -479,6 +600,14 @@ variable cc-pp-sink-depth
   2dup + cc-pp-scratch-top !
   cc-pp-sink-pop ;
 
+```
+
+</details>
+
+<details>
+<summary>Macro table, input regions and newlines · lines 187–358</summary>
+
+```forth file=cc/040-cc-prep.fth
 \ ===========================================================================
 \ The macro table
 \ ===========================================================================
@@ -651,6 +780,14 @@ variable cc-pp-pending-nl
     [lit] 1 cc-pp-pending-nl -!
   repeat, ;
 
+```
+
+</details>
+
+<details>
+<summary>Comments, quoted text, names and numbers · lines 359–531</summary>
+
+```forth file=cc/040-cc-prep.fth
 \ ===========================================================================
 \ Walking comments and literals
 \ ===========================================================================
@@ -824,6 +961,14 @@ variable cc-prep-ident-len
     cc-prep-peek cc-prep-emit-byte cc-prep-advance
   repeat, ;
 
+```
+
+</details>
+
+<details>
+<summary>Include paths and file loading · lines 532–682</summary>
+
+```forth file=cc/040-cc-prep.fth
 \ ===========================================================================
 \ Include pool: 1 MiB, in which the files being included lie one after
 \ another; a file's bytes are released when its #include ends.
@@ -980,7 +1125,7 @@ variable cc-prep-load-name-u
 </details>
 
 <details>
-<summary>cc/040-cc-prep.fth · Argument substitution, rescanning and busy macros</summary>
+<summary>Scanning text and collecting macro arguments · lines 683–800</summary>
 
 ```forth file=cc/040-cc-prep.fth
 \ ===========================================================================
@@ -1101,6 +1246,14 @@ variable cc-pp-ca-start                           \ where this argument began
     then, then, then, then, then, then,
   again, ;
 
+```
+
+</details>
+
+<details>
+<summary>Substitution, stringification and token pasting · lines 801–998</summary>
+
+```forth file=cc/040-cc-prep.fth
 \ Argument records retain both spellings: ordinary substitution uses the
 \ fully expanded argument; # and ## use its unexpanded spelling.
 : cc-pp-duplicate-args
@@ -1299,6 +1452,14 @@ variable cc-pp-arg-paste
     then, then, then,
   repeat, 2drop ;
 
+```
+
+</details>
+
+<details>
+<summary>Busy macros, rescanning and identifier expansion · lines 999–1107</summary>
+
+```forth file=cc/040-cc-prep.fth
 \ The busy flag of macro i.
 : cc-macro-busy-cell  cc-macro-busy cell[] ;       ( i -- cell )
 
@@ -1413,7 +1574,7 @@ variable cc-pp-tail-name
 </details>
 
 <details>
-<summary>cc/040-cc-prep.fth · Conditions, includes, directives and the preprocessing pass</summary>
+<summary>Conditional state and the main scan · lines 1108–1235</summary>
 
 ```forth file=cc/040-cc-prep.fth
 \ ---------------------------------------------------------------------------
@@ -1544,6 +1705,14 @@ variable cc-prep-isd-save-pos
 
 ' cc-pp-scan is cc-pp-scan-fwd
 
+```
+
+</details>
+
+<details>
+<summary>Conditional directives and includes · lines 1236–1438</summary>
+
+```forth file=cc/040-cc-prep.fth
 \ ===========================================================================
 \ Directives
 \ ===========================================================================
@@ -1747,6 +1916,14 @@ variable cc-prep-inc-expanded
   r> cc-pp-scratch-top ! ;
 
 
+```
+
+</details>
+
+<details>
+<summary>Definitions, directive dispatch and cc-preprocess · lines 1439–1652</summary>
+
+```forth file=cc/040-cc-prep.fth
 \ ---------------------------------------------------------------------------
 \ #define and #undef
 \ ---------------------------------------------------------------------------
@@ -1965,26 +2142,13 @@ create cc-prep-name-error    s, error
 
 </details>
 
-## Keep the right facts
-
-For the original `return 42;`, `cc-next-token` produces these three
-tokens in order. Read `tok-kind` first. Other fields can still contain
-values left by earlier tokens.
-
-| Text | Kind | Relevant information |
-|---|---|---|
-| `return` | `tk-kw` | `tok-kw-id` is `kw-return` |
-| `42` | `tk-num` | `tok-num` is 42, the spelling occupies two bytes |
-| `;` | `tk-punct` | `tok-num` is 59, the ASCII code for `;` |
-
-`cc-lex-number-dec` starts with zero, accumulates 4, then computes
-`4 × 10 + 2`. It leaves the semicolon for the next token. If the parser
-reads that token to see whether the expression continues, it can give it
-back with `cc-putback-token`. The next `cc-next-token-keep` clears the
-pending flag and returns the same token without moving the byte cursor.
+</details>
 
 <details>
-<summary>cc/050-cc-lex.fth · Token kinds, keywords, whitespace and comments</summary>
+<summary>cc/050-cc-lex.fth · Lexer</summary>
+
+<details>
+<summary>Token kinds, keywords and whitespace · lines 1–229</summary>
 
 ```forth file=cc/050-cc-lex.fth
 \ 050-cc-lex.fth — C tokenizer (one-token lookahead) for the C-subset compiler.
@@ -2221,7 +2385,7 @@ kw, _Bool
 </details>
 
 <details>
-<summary>cc/050-cc-lex.fth · Numbers, names, literals, punctuation and lookahead</summary>
+<summary>Reading numbers, names and quoted literals · lines 230–444</summary>
 
 ```forth file=cc/050-cc-lex.fth
 \ ===========================================================================
@@ -2439,6 +2603,14 @@ variable cc-esc-n
   cc-eof? 0= if, cc-next-char drop then,        \ consume closing '
   tk-chr tok-kind ! ;
 
+```
+
+</details>
+
+<details>
+<summary>Recognizing punctuation · lines 445–621</summary>
+
+```forth file=cc/050-cc-lex.fth
 \ ===========================================================================
 \ Punctuation: per-first-char handlers + dispatch
 \ ===========================================================================
@@ -2616,6 +2788,14 @@ variable cc-esc-n
   then, then, then, then, then, then, then,
   then, then, then, then, then, then, ;
 
+```
+
+</details>
+
+<details>
+<summary>Dispatch, lookahead and restoring a position · lines 622–685</summary>
+
+```forth file=cc/050-cc-lex.fth
 \ ===========================================================================
 \ Top-level: cc-next-token
 \ ===========================================================================
@@ -2683,15 +2863,5 @@ create cc-peek-mark  cc-lex-state-size allot
 ```
 
 </details>
-
-Change `42` to `42U`. Which fields would tell the two tokens apart?
-
-<details>
-<summary>Check your prediction</summary>
-
-Both have kind `tk-num` and value 42. The second spelling has length
-three and ends with `U`. The compiler needs that letter to choose
-an unsigned type. It can recover it from the slice of `cc-src-buf`
-starting at `tok-str-addr` and extending for `tok-str-len` bytes.
 
 </details>

@@ -12,8 +12,168 @@ In `int main(void)`, `int` supplies the base type. The rest is a
 and skips over the parameter list. The next token matters. A semicolon
 would end a declaration. The opening brace starts the definition.
 
+`cc-native-function` records the function address and returns to the
+saved parameter list. Here `void` followed by `)` means there are no
+parameters. An automatic local variable would get space in the
+**frame**, the stack area reserved for this call. The compiler can count
+the slots only as it reads the body. It leaves a field in the first
+instructions and fills in the frame allocation after the closing brace.
+
+`cc-native-program` emits the entry routine first, then a system call
+helper, then the code for the C source. After the declarations it
+finishes the initializer code and checks for unresolved functions.
+`cc-check-fns-defined` refuses a pending function reference with error
+206 and a missing `main` with error 207. On success `cc-patch-call-main`
+can finish the [call we calculated](cc-output.md#finish-a-call-after-writing-it).
+
+A useful check is to find where the first byte of `return 42;`
+can go. `main` starts at `0xc0`. Before the body the compiler writes
+a **prologue**, twelve bytes that save the caller's frame pointer
+and set up this call's frame. Even with no local variables, the
+instruction that reserves their space has a four-byte field filled
+with zero. Add twelve to `0xc0` and you get `0xcc`, exactly where
+[the load starts](load.md#follow-42-from-text-to-exit-status).
+
+## Start the executable
+
+The file order lets us find an instruction. To find the next one
+executed, follow the branches. In the original test program these
+are the key file offsets.
+
+| Offset | What runs |
+|---|---|
+| `0x54` | The entry routine checks the program break and clears space below the initial stack pointer. |
+| `0x7e` | A call reaches `0xe1`. There are no static initializers, so a single `ret` brings us back to `0x83`. |
+| `0x90` | The routine has supplied the argument count and argument vector in eight-byte slots. It calls `main` at `0xc0`, which ignores those arguments. |
+| `0xcc` | The instructions for `42` put the result in `edx:eax`. The return from `main` resumes at `0x95`. |
+| `0x95` | The routine copies `eax` into `ebx`, sets `eax` to the exit call number 1 and executes `int 0x80`. The shell sees status 42. |
+
+At `0xd7` the last byte of the epilogue is `c3`, a plain `ret`.
+The generated C call saved a four-byte address. The extra four
+bytes in a Forth return cell belong to the seed's calling convention.
+Here the next instruction runs at `0x95`. Why does the file still
+have room for more code after `0xd7`?
+
 <details>
-<summary>cc/115-cc-native.fth · Declaration state, type specifiers and declarators</summary>
+<summary>What if control reached the closing brace?</summary>
+
+The compiler always writes a fallback return after the body. At
+`0xd8` it clears both halves of the result and then emits another
+epilogue. Our explicit return skips that code. The byte at
+`0xe1` is the separate return for the empty initializer routine.
+
+</details>
+
+The program break marks the end of the process's data allocation.
+Under builder-hex0 a later request to grow it can clear memory holding
+globals. The entry routine requests a higher break first if necessary,
+before any initializer writes a value there. It also clears one MiB
+below the initial stack pointer to avoid carrying bytes between programs
+on that kernel.
+
+Why is there code for `__native_syscall` at `0x9e` even though `main`
+never calls it?
+
+<details>
+<summary>Find the call that runs during compilation</summary>
+
+The Forth word `cc-native-program` invokes `cc-native-runtime-fwd`
+unconditionally. Its definition emits that helper into every executable.
+A C library can call it to request a kernel service. Our example uses
+the exit instruction sequence in the entry routine and never enters
+the helper.
+
+</details>
+
+## One byte the shell cannot see
+
+The opening chapter warned that the shell sees only the low eight
+bits of a normal exit status. Keep the spacing of our original
+program and change just the literal.
+
+```c example=compiler status=42
+int main(void) { return 298; }
+```
+
+Before compiling, predict the file size, the first byte that will
+change in the executable and the status the shell will report. Which
+of these observations could distinguish the programs?
+
+<details>
+<summary>Hint about the instruction</summary>
+
+298 is 42 + 256. Both numbers fit the short load. The byte at
+`0xcc` names the instruction, and its four-byte operand begins at
+`0xcd`, least significant byte first.
+
+</details>
+
+<details>
+<summary>Build the variant and compare the two files</summary>
+
+Start with the [original job](load.md#try-it) in the same shell.
+Use `qemu-i386` before the seed and the new executable if needed.
+
+```sh
+(
+  set -eu
+  printf '%s\n' 'int main(void) { return 298; }' > "$work/other.c"
+  ./seed-forth forth/010-lib.fth tests/cc/job.fth "$work/other" "$work/other.c"
+  wc -c < "$work/other"
+  od -An -tx1 -j204 -N12 "$work/other"
+  status=0
+  "$work/other" || status=$?
+  printf 'exit %s\n' "$status"
+)
+```
+
+```text
+226
+b8 2a 01 00 00 99 99 8d 65 08 5d c3
+exit 42
+```
+
+The operand changes from `2a 00 00 00` to `2a 01 00 00`. The low
+byte remains `2a`, so the shell still sees 42. A compiler that always
+returned the first file would pass a test that checked only these
+two exits.
+
+Did anything else change? If you have `cmp`, try
+`cmp -l "$work/answer" "$work/other"`. Expect one line, `207 0 1`,
+and status 1 because the files differ. The first column counts
+bytes from **one**. Byte 207 has offset 206, or `0xce`. The other
+columns give the old and new byte values in octal. The book's
+executable check compares both files in full.
+
+</details>
+
+## Check the boundary
+
+`tinycc/tool-compile.fth` appends the global data, finishes the ELF
+sizes and writes the file. In our test job the last byte is at `0xe1`,
+so the file occupies `0xe2` bytes, or 226 in decimal. No additional
+zero-filled storage is needed. Both the file size and memory size in
+the program header are 226.
+
+That trace accounts for one program. The compiler targets the C in
+the pinned bootstrap sources. It can also emit executables for invalid
+input, including a call through an ordinary `int` variable. The
+implementation lists examples in `cc/README.md`. Check a successful
+compile by running the intended program and comparing an observable
+result, and check a refusal by its diagnostic, exit status and absence
+of a new output file.
+
+We have been giving the compiler one small C file. Now give it
+[the source of another compiler](tinycc.md). We will need a way to
+compare much more than twelve bytes.
+
+## Source for declarations, entry and startup
+
+<details>
+<summary>cc/115-cc-native.fth · Declarations</summary>
+
+<details>
+<summary>Declaration state and type keywords · lines 1–155</summary>
 
 ```forth file=cc/115-cc-native.fth
 \ 115-cc-native.fth — the declaration parser: specifiers, declarators,
@@ -171,6 +331,14 @@ create cc-nspec-counts cc-nspec-slots [lit] 8 * allot
   dup kw-bool = if, drop cc-nspec-bool then,
   cc-nspec-counts cell[] dup @ 1+ swap ! ;
 
+```
+
+</details>
+
+<details>
+<summary>Base types and declarators · lines 156–337</summary>
+
+```forth file=cc/115-cc-native.fth
 \ The base comes from the counted keywords. In native mode an invalid set
 \ still selects one base: the first of void, _Bool, float, double, char,
 \ short and long that occurs, otherwise int. Long double is double with a long.
@@ -357,15 +525,8 @@ create cc-nspec-counts cc-nspec-slots [lit] 8 * allot
 
 </details>
 
-`cc-native-function` records the function address and returns to the
-saved parameter list. Here `void` followed by `)` means there are no
-parameters. Inside the function, a local object would get space in the
-**frame**, the stack area reserved for this call. The compiler can count
-the slots only as it reads the body. It leaves a field in the first
-instructions and fills in the frame allocation after the closing brace.
-
 <details>
-<summary>cc/115-cc-native.fth · Fields, objects, local storage and declaration dispatch</summary>
+<summary>Fields, object storage and declaration dispatch · lines 338–541</summary>
 
 ```forth file=cc/115-cc-native.fth
 \ Field qualification (070) is keyed by record address, and a growing
@@ -576,15 +737,10 @@ defer cc-native-init-finish-fwd
 
 </details>
 
-`cc-native-program` emits the entry routine first, then a system call
-helper, then the code for the C source. After the declarations it
-finishes the initializer code and checks for unresolved functions.
-`cc-check-fns-defined` refuses a pending function reference with error
-206 and a missing `main` with error 207. On success `cc-patch-call-main`
-can finish the [call we calculated](cc-output.md#finish-a-call-after-writing-it).
+</details>
 
 <details>
-<summary>cc/117-cc-native-program.fth · Parameters, function bodies, entry and the program</summary>
+<summary>cc/117-cc-native-program.fth · Parameters, functions and program entry</summary>
 
 ```forth file=cc/117-cc-native-program.fth
 \ 117-cc-native-program.fth — functions, the entry stub and the program.
@@ -729,29 +885,11 @@ defer cc-native-runtime-fwd
 
 </details>
 
-## Start the executable
-
-The file order lets us find an instruction. To find the next one
-executed, follow the branches. In the original test program these
-are the key file offsets.
-
-| Offset | What runs |
-|---|---|
-| `0x54` | The entry routine checks the program break and clears space below the initial stack pointer. |
-| `0x7e` | A call reaches `0xe1`. There are no static initializers, so a single `ret` brings us back to `0x83`. |
-| `0x90` | The routine has supplied the argument count and argument vector in eight-byte slots. It calls `main` at `0xc0`, which ignores those arguments. |
-| `0xcc` | The instructions for `42` put the result in `edx:eax`. The return from `main` resumes at `0x95`. |
-| `0x95` | The routine copies `eax` into `ebx`, sets `eax` to the exit call number 1 and executes `int 0x80`. The shell sees status 42. |
-
-The program break marks the end of the process's data allocation.
-Under builder-hex0 a later request to grow it can clear memory holding
-globals. The entry routine requests a higher break first if necessary,
-before any initializer writes a value there. It also clears one MiB
-below the initial stack pointer to avoid carrying bytes between programs
-on that kernel.
+<details>
+<summary>cc/118-cc-native-init.fth · Initializers</summary>
 
 <details>
-<summary>cc/118-cc-native-init.fth · Initializer code and the list of startup calls</summary>
+<summary>Initializer state, strings and scalar values · lines 1–162</summary>
 
 ```forth file=cc/118-cc-native-init.fth
 \ 118-cc-native-init.fth — initializers.
@@ -916,6 +1054,14 @@ defer cc-ni-value-fwd
   cc-next-token-keep ;
 
 
+```
+
+</details>
+
+<details>
+<summary>Nested initializers and startup calls · lines 163–300</summary>
+
+```forth file=cc/118-cc-native-init.fth
 : cc-ni-child-count
   ni-array @ if, ni-array @ exit, then,
   ni-desc @ cc-sd-union? if, [lit] 1 else, ni-desc @ cc-sd-field-count then, ;
@@ -1058,22 +1204,10 @@ defer cc-ni-value-fwd
 
 </details>
 
-Why is there code for `__native_syscall` at `0x9e` even though `main`
-never calls it?
-
-<details>
-<summary>Find the call that runs during compilation</summary>
-
-The Forth word `cc-native-program` invokes `cc-native-runtime-fwd`
-unconditionally. Its definition emits that helper into every executable.
-A C library can call it to request a kernel service. Our example uses
-the exit instruction sequence in the entry routine and never enters
-the helper.
-
 </details>
 
 <details>
-<summary>cc/119-cc-runtime.fth · The system call helper</summary>
+<summary>cc/119-cc-runtime.fth · System call helper</summary>
 
 ```forth file=cc/119-cc-runtime.fth
 \ 119-cc-runtime.fth — the one kernel primitive of a compiled program.
@@ -1112,19 +1246,3 @@ create cc-native-name-syscall s, __native_syscall
 ```
 
 </details>
-
-## Check the boundary
-
-`tinycc/tool-compile.fth` appends the global data, finishes the ELF
-sizes and writes the file. In our test job the last byte is at `0xe1`,
-so the file occupies `0xe2` bytes, or 226 in decimal. No additional
-zero-filled storage is needed. Both the file size and memory size in
-the program header are 226.
-
-That trace accounts for one program. The compiler targets the C in
-the pinned bootstrap sources. It can also emit executables for invalid
-input, including a call through an ordinary `int` variable. The
-implementation lists examples in `cc/README.md`. Check a successful
-compile by running the intended program and comparing an observable
-result, and check a refusal by its diagnostic, exit status and absence
-of a new output file.

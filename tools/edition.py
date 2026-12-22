@@ -50,10 +50,18 @@ def fences(pages):
 def tangle(blocks):
     files = defaultdict(list)
     chunks = {}
+    excerpts = []
     for where, info, body in blocks:
         language, tag, *rest = info
         key, _, name = tag.partition("=")
         if key == "example":
+            continue
+        if key == "excerpt" and language == "forth" and name.endswith(".fth"):
+            span = re.fullmatch(r"lines=([1-9]\d*)-([1-9]\d*)", " ".join(rest))
+            if not span:
+                raise ValueError(f"{where}: excerpt needs a line range")
+            first, last = map(int, span.groups())
+            excerpts.append((where, name, first, last, body))
             continue
         if rest or not name or key not in ("chunk", "file"):
             raise ValueError(f"{where}: unexpected fence metadata {info}")
@@ -78,6 +86,11 @@ def tangle(blocks):
     result[SEED] = re.sub(r"^<<([\w.-]+)>>\n", expand, result[SEED], flags=re.M)
     if chunks:
         raise ValueError(f"unused seed chunks: {sorted(chunks)}")
+    # Teaching excerpts repeat whole lines. They cannot supply missing source.
+    for where, name, first, last, body in excerpts:
+        lines = result.get(name, "").splitlines(keepends=True)
+        if not body.strip() or last > len(lines) or body != "".join(lines[first - 1:last]):
+            raise ValueError(f"{where}: excerpt must match {name} lines {first}-{last}")
     return {name: text.encode() for name, text in result.items()}
 
 

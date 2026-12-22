@@ -1,13 +1,147 @@
 # Statements and branches
 
-An expression leaves a value. Its enclosing statement decides what
-to do with it. In `return 42;`, `cc-parse-return` peeks past `return`,
-puts back the number and calls `cc-parse-expr`. That parser leaves the
-semicolon pending. The statement parser consumes it after emitting the
-conversion to `int` and the instructions that return to the caller.
+The expression parser has finished `42`. Its six bytes are in the
+output buffer. The C function promises to return an `int`. We still
+owe the caller a return instruction, and we still have a semicolon
+to account for.
+
+## Who consumes the semicolon?
+
+Suppose you were writing the parser for `return`. Some functions
+can end a statement with just `return;`. You need to inspect the
+next token before deciding whether to ask for an expression. If it
+is a number, how do you let the expression parser read it too?
+
+In the definition below, `[char] ;` supplies the character code for
+a semicolon. The final unquoted `;` ends the Forth definition. Trace
+the `else,` arm for `return 42;`.
+
+```forth excerpt=cc/110-cc-decl.fth lines=355-368
+: cc-parse-return
+  cc-next-token-keep
+  tok-kind @ tk-punct = tok-num @ [char] ; = and if,
+    cc-emit-zero-edx:eax                          \ no value returned
+    cc-switch-depth @ cc-emit-switch-unwind
+    cc-emit-epilogue
+  else,
+    cc-putback-token
+    cc-parse-expr
+    cc-native-return-type @ cc-emit-convert-edx:eax
+    cc-switch-depth @ cc-emit-switch-unwind
+    cc-emit-epilogue
+    [char] ; cc-expect-punct-c
+  then, ;
+```
+
+The test asks whether the token is punctuation and its code is 59.
+For a bare return the answer is yes, and the test itself has already
+taken the semicolon. Here the test found `42` instead, so
+`cc-putback-token` gives the number back.
+
+Inside the expression parser, `cc-parse-unary` checks for a prefix
+operator like `-`. It finds `42` and gives it back once more.
+`cc-parse-operand` can now take it without reading another byte.
+The first word to read the semicolon is `cc-parse-postfix-ops`,
+which looks for an operation after the number.
+
+Track two positions through the same line. The input position counts
+bytes from zero in `int main(void) { return 42; }`. The output
+position is the offset where the compiler will write its next byte.
+Each row shows the state **after** the action.
+
+| Action | Input position | Pending token | Output position |
+|---|---:|---|---:|
+| Read `return` | 23 | none | `0xcc` |
+| Inspect `42` | 26 | none | `0xcc` |
+| Give the number back | 26 | `42` | `0xcc` |
+| Compile the expression | 27 | `;` | `0xd2` |
+| Convert the result and emit the return | 27 | `;` | `0xd8` |
+| Take the semicolon | 27 | none | `0xd8` |
+
+Here is the answer to the [second `99`](cc-output.md#carry-a-value-in-two-registers).
+The first `99` belongs to the load. The second, at `0xd2`, comes
+from converting the expression to the declared return type. The
+compiler does this even when the two types already agree. There is
+no enclosing `switch` to leave, so the next bytes are the five that
+restore the stack and return. This sequence is the **epilogue**.
+
+One last check. If the parser called `cc-next-token` instead of
+honoring the pending token, what character would it find after
+skipping whitespace?
 
 <details>
-<summary>cc/110-cc-decl.fth · Declaration helpers, final patches, casts and return</summary>
+<summary>Check the cursor before reading</summary>
+
+The reader is already past `;`. Reading afresh would reach `}` and
+the check for a semicolon would fail. `cc-expect-punct-c` uses
+`cc-next-token-keep`, so it takes the saved `;` and leaves `}`
+for the enclosing block.
+
+</details>
+
+## Check both paths
+
+Return to the [two declarations of x](cc-types.md#find-the-visible-declaration).
+The condition in `if (x)` asks whether the pair `edx:eax` holds zero.
+`cc-emit-test-edx:eax` tests the low half first. If that half is nonzero
+the result is settled. Otherwise it tests the high half too.
+
+The compiler must now arrange for a false condition to skip the inner
+block. `cc-parse-if` emits a conditional jump with four blank bytes,
+compiles the block, then checks the next token for `else`. Here it finds
+`return`, puts that token back and patches the jump to the current end
+of the output.
+
+| File offset | Action in the program with two declarations |
+|---|---|
+| `0xeb` | Jump if zero, encoded as `0f 84 1f 00 00 00` |
+| `0xf1` | Start of the inner block, which returns 7 |
+| `0x110` | Start of the outer return, using the first `x` |
+
+Check the distance. The instruction after the jump starts at `0xf1`.
+Adding `0x1f` gives `0x110`. Changing the first initializer to zero
+would take this jump and return zero.
+
+## Give each jump an owner
+
+A loop may have many `break` statements. Every one needs the address
+just past the loop. `cc-parse-while` saves the enclosing lists of
+unfinished jumps, starts fresh lists, then patches the jumps from this
+loop before restoring the enclosing lists. This is what keeps a `break`
+in an inner loop from terminating the outer loop.
+
+A `continue` skips the rest of the body. In a `while` loop that takes
+execution back to the condition. Where must `continue` go in
+`for (i = 0; i < 3; i++)`? Consider what would happen if the loop body
+contained only `continue;`.
+
+<details>
+<summary>Check which expression must still run</summary>
+
+Jump to the step, `i++`. Jumping directly to the condition would leave
+`i` at zero forever. `cc-parse-for` records the step's source range,
+compiles the body, then goes back to that range to emit the step at the
+destination of the `continue` jumps. It restores the lexer state before
+moving on.
+
+</details>
+
+A jump must also leave the stack ready for its destination. A `switch`
+saves the previous `edi:esi` pair on the stack. A `continue` that leaves
+the switch bypasses its normal restore instructions. Look for the
+difference of the two depths in `cc-parse-continue-stmt`. That is how
+many saved pairs the generated code must pop on this path.
+
+We've followed a return as far as its last byte. [Where does the
+processor go when it runs that byte?](cc-program.md#start-the-executable)
+
+## Source for statements and return
+
+<details>
+<summary>cc/110-cc-decl.fth · Declaration helpers and return</summary>
+
+<details>
+<summary>Token checks and final patches · lines 1–157</summary>
 
 ```forth file=cc/110-cc-decl.fth
 \ 110-cc-decl.fth — what every declaration parser shares.
@@ -167,6 +301,14 @@ create cc-main-name-bytes  s, main
   repeat, drop
   cc-main-vaddr @ 0= if, [lit] 207 cc-die then, ;
 
+```
+
+</details>
+
+<details>
+<summary>Type names, casts and cc-parse-return · lines 158–372</summary>
+
+```forth file=cc/110-cc-decl.fth
 \ ===========================================================================
 \ Statement parsing
 \ ===========================================================================
@@ -386,31 +528,13 @@ variable cc-loop-switch-depth
 
 </details>
 
-## Check both paths
-
-Return to the [two declarations of x](cc-types.md#find-the-visible-declaration).
-The condition in `if (x)` asks whether the pair `edx:eax` holds zero.
-`cc-emit-test-edx:eax` tests the low half first. If that half is nonzero
-the result is settled. Otherwise it tests the high half too.
-
-The compiler must now arrange for a false condition to skip the inner
-block. `cc-parse-if` emits a conditional jump with four blank bytes,
-compiles the block, then checks the next token for `else`. Here it finds
-`return`, puts that token back and patches the jump to the current end
-of the output.
-
-| File offset | Action in the program with two declarations |
-|---|---|
-| `0xeb` | Jump if zero, encoded as `0f 84 1f 00 00 00` |
-| `0xf1` | Start of the inner block, which returns 7 |
-| `0x110` | Start of the outer return, using the first `x` |
-
-Check the distance. The instruction after the jump starts at `0xf1`.
-Adding `0x1f` gives `0x110`. Changing the first initializer to zero
-would take this jump and return zero.
+</details>
 
 <details>
-<summary>cc/112-cc-stmt.fth · Blocks, conditional branches and jumps</summary>
+<summary>cc/112-cc-stmt.fth · Statements</summary>
+
+<details>
+<summary>Blocks and conditional branches · lines 1–102</summary>
 
 ```forth file=cc/112-cc-stmt.fth
 \ 112-cc-stmt.fth — statement parser for the C-subset compiler.
@@ -519,32 +643,8 @@ defer cc-parse-stmt-fwd
 
 </details>
 
-## Give each jump an owner
-
-A loop may have many `break` statements. Every one needs the address
-just past the loop. `cc-parse-while` saves the enclosing lists of
-unfinished jumps, starts fresh lists, then patches the jumps from this
-loop before restoring the enclosing lists. This is what keeps a `break`
-in an inner loop from terminating the outer loop.
-
-A `continue` skips the rest of the body. In a `while` loop that takes
-execution back to the condition. Where must `continue` go in
-`for (i = 0; i < 3; i++)`? Consider what would happen if the loop body
-contained only `continue;`.
-
 <details>
-<summary>Check which expression must still run</summary>
-
-Jump to the step, `i++`. Jumping directly to the condition would leave
-`i` at zero forever. `cc-parse-for` records the step's source range,
-compiles the body, then goes back to that range to emit the step at the
-destination of the `continue` jumps. It restores the lexer state before
-moving on.
-
-</details>
-
-<details>
-<summary>cc/112-cc-stmt.fth · Fixup lists and loops</summary>
+<summary>Jump lists and while loops · lines 103–227</summary>
 
 ```forth file=cc/112-cc-stmt.fth
 \ ===========================================================================
@@ -672,6 +772,14 @@ variable cc-for-step-end
   r> cc-continue-stack-head !
   r> cc-break-stack-head    ! ;
 
+```
+
+</details>
+
+<details>
+<summary>For and do-while loops · lines 228–401</summary>
+
+```forth file=cc/112-cc-stmt.fth
 \ cc-parse-for ( -- )  'for' already consumed.
 \
 \ Grammar: 'for' '(' init? ';' cond? ';' step? ')' stmt
@@ -850,14 +958,8 @@ variable cc-for-step-end
 
 </details>
 
-A jump must also leave the stack ready for its destination. A `switch`
-saves the previous `edi:esi` pair on the stack. A `continue` that leaves
-the switch bypasses its normal restore instructions. Look for the
-difference of the two depths in `cc-parse-continue-stmt`. That is how
-many saved pairs the generated code must pop on this path.
-
 <details>
-<summary>cc/112-cc-stmt.fth · Switch, break and continue</summary>
+<summary>Switch, break and continue · lines 402–616</summary>
 
 ```forth file=cc/112-cc-stmt.fth
 \ ===========================================================================
@@ -1080,7 +1182,7 @@ variable cc-switch-type           \ promoted controlling type
 </details>
 
 <details>
-<summary>cc/112-cc-stmt.fth · Labels, goto and statement selection</summary>
+<summary>Labels, goto and statement selection · lines 617–812</summary>
 
 ```forth file=cc/112-cc-stmt.fth
 \ ===========================================================================
@@ -1280,5 +1382,7 @@ variable cc-label-count
 \ Fill in the forward reference now that cc-parse-stmt is defined.
 ' cc-parse-stmt is cc-parse-stmt-fwd
 ```
+
+</details>
 
 </details>

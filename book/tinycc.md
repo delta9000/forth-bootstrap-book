@@ -5,7 +5,10 @@ the Forth compiler you have just read. The other used MesCC, the C
 compiler in the GNU Mes project. You compare the files. They differ.
 
 Has the bootstrap failed? First ask **which build of TinyCC** you have
-in your hands.
+in your hands. Our [two small executables](cc-program.md#one-byte-the-shell-cannot-see)
+gave the same exit status and differed by one byte. This time we can
+go further. We can ask each compiler to build another compiler, then
+compare the files they produce.
 
 ## Change the input, keep the compiler
 
@@ -106,9 +109,13 @@ digest gives strong evidence that two files have the same bytes. What
 you learn depends on where the expected digest came from.
 
 Here are the recorded SHA-256 prefixes from `tinycc/README.md`. The
-checks use full digests. Follow the rows down. Each column starts with
-its own first compiler. Both then use the build steps from
-live-bootstrap's `steps/tcc-0.9.26/pass1.kaem`.
+checks use full digests. Follow each column down. In both builds,
+live-bootstrap's `steps/tcc-0.9.26/pass1.kaem` gives us the sequence.
+`tcc-mes` builds `tcc-boot0`. That compiler builds `tcc-boot1`,
+which builds `tcc-boot2`. The script installs the last one as `tcc`.
+
+Find the first row that agrees. Which **two different executables**
+built the matching files?
 
 | File in `/usr/bin` | Forth route | Published by live-bootstrap | Reference for the Forth route |
 |---|---|---|---|
@@ -116,6 +123,10 @@ live-bootstrap's `steps/tcc-0.9.26/pass1.kaem`.
 | `tcc-boot0` | `c1696e57` | `ea464b2f` | Local pin |
 | `tcc-boot1` | `d9116def` | `d9116def` | Published digest |
 | `tcc` | `b9dce87d` | `b9dce87d` | Published digest |
+
+The two copies of `tcc-boot0` differ, yet they produce matching
+copies of `tcc-boot1`. That's the meeting point on our
+[map](start.md#the-whole-bootstrap-on-one-page).
 
 The first two rows check that this route still makes the same files
 as before. Their pins live in `tests/pins/tinycc.sha256`. The last two

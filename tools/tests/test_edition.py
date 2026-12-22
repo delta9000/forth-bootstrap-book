@@ -66,6 +66,25 @@ class SourceContract(unittest.TestCase):
         blocks = edition.fences(edition.published_files(self.src))
         self.assertEqual(edition.tangle(blocks), {edition.SEED: b"b\na\n"})
 
+    def test_excerpt_repeats_consecutive_whole_lines_without_adding_source(self):
+        files = [("seed", ["hex0", f"file={edition.SEED}"], "01\n"),
+                 ("part1", ["forth", "file=cc/sample.fth"], "one\ntwo\n"),
+                 ("part2", ["forth", "file=cc/sample.fth"], "three\n")]
+
+        def with_excerpt(text, path="cc/sample.fth", span="2-3"):
+            info = ["forth", f"excerpt={path}", f"lines={span}"]
+            return edition.tangle([("chapter", info, text), *files])
+
+        self.assertEqual(with_excerpt("two\nthree\n"), edition.tangle(files))
+        for text in ("one\nthree\n", "two \n", "wo\n", "", "\n"):
+            with self.assertRaisesRegex(ValueError, "chapter: excerpt"):
+                with_excerpt(text)
+        for span in ("0-3", "1-2", "2-4", "3-2", "2", ""):
+            with self.assertRaisesRegex(ValueError, "chapter: excerpt"):
+                with_excerpt("two\nthree\n", span=span)
+        with self.assertRaisesRegex(ValueError, "missing.fth"):
+            with_excerpt("two\n", "cc/missing.fth")
+
     def test_unclosed_fence(self):
         page = self.src / "bad.md"
         page.write_text("```forth example=seed status=0\n")
@@ -95,6 +114,20 @@ class BuildComparison(unittest.TestCase):
             self.assertIn(f"{size:,}-byte" if name != "book/seed.md" else f"{size:,} bytes",
                           (edition.ROOT / name).read_text(), name)
         self.assertIn(f"`{size} bytes`", (edition.BOOK / "start.md").read_text())
+
+    def test_source_ranges_follow_the_pinned_files(self):
+        sections = re.compile(
+            r"^<summary>[^\n]* · lines (\d+)–(\d+)</summary>\n\n"
+            r"```forth file=(\S+)\n(.*?)^```$", re.M | re.S)
+        for chapter in edition.BOOK.glob("cc-*.md"):
+            text = chapter.read_text()
+            matches = sections.findall(text)
+            self.assertEqual(len(matches), text.count(" · lines "), chapter)
+            for first, last, name, body in matches:
+                lines = (edition.SOURCE / name).read_text().splitlines(keepends=True)
+                self.assertGreaterEqual(int(first), 1)
+                self.assertLessEqual(int(last), len(lines))
+                self.assertEqual(body, "".join(lines[int(first) - 1:int(last)]), name)
 
     def test_first_agreement_and_local_compiler_pins(self):
         chapter = (edition.BOOK / "tinycc.md").read_text()
@@ -141,6 +174,25 @@ class ExecutedExamples(unittest.TestCase):
         with patch.object(tryit, "run", side_effect=writes_output), self.assertRaisesRegex(
                 ValueError, "left an output"):
             tryit.check_example("refusal", "compiler", "bad\n", {"error": "131", "line": "1"}, [])
+
+    def test_displayed_hex_in_both_programs(self):
+        source = (edition.BOOK / "load.md").read_text()
+        variant = (edition.BOOK / "cc-program.md").read_text()
+        program = re.search(r"^int main.*$", source, re.M)[0].encode()
+        chars, original = re.search(r"```text\n(.*)\n(.*)\n```", source).groups()
+        changed = re.search(r"```text\n226\n(.*)\nexit 42\n```", variant)[1]
+        self.assertEqual(program[24:27], bytes.fromhex(chars))
+        self.assertEqual(bytes.fromhex(original), bytes.fromhex("b8 2a 00 00 00 99 99 8d 65 08 5d c3"))
+        tryit.check_pair(bytes(0xcc) + bytes.fromhex(original), bytes(0xcc) + bytes.fromhex(changed))
+
+    def test_only_the_second_byte_of_the_operand_changes(self):
+        original = bytes(226)
+        variant = bytearray(original)
+        variant[0xce] = 1
+        tryit.check_pair(original, variant)
+        for other in (original, variant[:-1], variant + b"x", bytes([1]) + variant[1:]):
+            with self.assertRaisesRegex(ValueError, "0xce"):
+                tryit.check_pair(original, other)
 
     def test_changed_branch_displacement(self):
         image = bytearray(0x110)

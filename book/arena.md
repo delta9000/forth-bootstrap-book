@@ -1,8 +1,10 @@
 # Faster words and bounded storage
 
-Change [`choose.fth`](control.md) in two places. Load the compiler's
-first layer before defining `choose`, and give it a flag with a zero
-low half. Run `./seed-forth forth/010-lib.fth choose.fth` again.
+What can we change about [`choose`](control.md) and still get `Hi`?
+Load the compiler's first layer before defining `choose`. It gives
+`if,` a new implementation. For the first flag use `$100000000`,
+hexadecimal for 2³². What would you see if the new test checked only
+the low half of the flag?
 
 ```forth example=library status=0 output=Hi\n
 include forth/020-cc-arena.fth
@@ -10,10 +12,11 @@ include forth/020-cc-arena.fth
 $100000000 choose emit 0 choose emit nl emit
 ```
 
-The output is still `Hi` and a newline. The first flag is 2³². A test
-that inspects only `eax` would treat both flags as zero and print `ii`.
-The new code must preserve the effect on **whole cells** even though
-it operates on two 32-bit halves.
+Save this as `choose.fth` and run `./seed-forth forth/010-lib.fth choose.fth`.
+The output is still `Hi` and a newline. Both flags have zero in `eax`,
+so a test of that register alone would give `ii`. Only the high half
+distinguishes the two cases. The new code must preserve the effect
+on **whole cells**.
 
 ## Carrying a bit between halves
 
@@ -22,8 +25,8 @@ calls with `native!`. Try subtracting 1 from the first flag on paper.
 Using hexadecimal high and low halves, we start at `00000001:00000000`.
 The low subtraction produces `ffffffff` and borrows. The instruction
 `sbb` (subtract with borrow) subtracts that extra one from the high
-half, giving `00000000:ffffffff`. The result agrees with the library's
-subtraction using `nand` and `+`.
+half, giving `00000000:ffffffff`. The old and new versions of `-`
+agree even when the high half changes.
 
 <details>
 <summary>Source for native arithmetic and redirects</summary>
@@ -129,12 +132,20 @@ variable code-start
 
 ## Keeping a decision alive
 
-When the new `if,` runs, it writes instructions directly into `choose`.
-`flag-test,` combines the two halves with `or`. The processor's zero
-flag is set exactly when both halves are zero. The code then restores
-the next data item and advances `esi` by eight. `lea` computes the
-new address without changing the zero flag. Using `add` would make
-the following jump test the stack pointer arithmetic.
+The new `if,` writes a test and a jump directly into `choose`. The
+instruction `or eax, edx` sets each bit that appears in either half.
+It also sets the processor's **zero flag** if the result is zero.
+That one bit now tells us whether the entire Forth cell was zero.
+
+There's a catch. We have to pop the Forth cell before we jump.
+That means reloading `eax` and `edx` from memory and advancing `esi`
+by eight. The loads leave the zero flag alone. An `add` would set
+it according to the sum. If the new stack address is nonzero, which
+path would we take on the second call?
+
+We'd push 72 again. The jump would see the result of adding eight
+to an address. So `flag-test,` uses `lea esi, [esi+8]`, which computes
+the new address and leaves the zero flag alone.
 
 The jump's four-byte field holds the distance from the **end of that
 field** to the destination. Count bytes from the start of the body.
@@ -415,20 +426,22 @@ seed-over code: over  here code-start !
 
 </details>
 
-The replacement `fh-find` speeds up lookup by grouping names into
-buckets. It has to select the newest exact match **and** leave that
-entry's header in `LAST_FOUND`. Otherwise the interpreter could use
-the immediate flag of another word. To preserve order, `fh-index`
-visits new headers oldest first and inserts each at the front.
+Now suppose we look up `dup`. We need the newest definition **and**
+its header in `LAST_FOUND`. Otherwise the interpreter could see the
+old definition's flags and miss the instruction to run `dup` immediately.
+
+The replacement for `find`, called `fh-find`, speeds up lookup with
+a **hash table**. A calculation on the name's bytes picks a short list
+of entries called a bucket. Different names can pick the same bucket,
+so lookup still checks the length and every byte. To keep the newest
+match first, `fh-index` visits new headers oldest first and inserts
+each at the front.
 
 There are two kinds of link here. A hash node has an eight-byte cell
 for the next node. A [dictionary header](reader.md#follow-the-links)
 uses a four-byte pointer. To follow that pointer, `fh-index` uses
 `ptr@`. It reads eight bytes where all eight are accessible and masks
 off the upper four, leaving a zero-extended address.
-
-Two different names can land in the same bucket. The length and
-every byte of the name still have to agree.
 
 The table assumes a successful allocation and enough room for all its
 entries. Its 2 MiB include the bucket array. `fh-insert` advances by
@@ -497,10 +510,10 @@ to the same token, the parser can save and restore eight cells of lexer
 state together. One holds the line number `cc-die` prints on standard
 error.
 
-How much room should we reserve for a list of jumps to patch? That
-depends on the program. For data of variable size the compiler reserves
-one region called an **arena** and moves a pointer through it as
-requests arrive.
+Eight cells will do for that job every time. How much room should we
+reserve for a list of jumps to patch? That depends on the program.
+For data of variable size the compiler reserves one region called an
+**arena** and moves a pointer through it as requests arrive.
 
 <details>
 <summary>Source for lexer state and capacity checks</summary>
@@ -567,13 +580,16 @@ create cc-die-end    nl c,                            \ "\n"         1 byte
 
 </details>
 
-Take the arena's start as byte offset zero. For the small, nonnegative
-sizes used here, `cc-alloc` rounds a request up to a multiple of eight
-with `7 + 8 / 8 *`. The division discards the remainder. The word
-checks the **proposed** total against the capacity before advancing
-the pointer. A successful request returns the old pointer. Only the
-stride is guaranteed to be a multiple of eight. If the first block
-starts two bytes past a cell boundary, so does the next.
+Take the arena's start as byte offset zero. Suppose the first request
+is for 12 bytes. The word `cc-alloc` rounds small, nonnegative sizes
+up to a multiple of eight with `7 + 8 / 8 *`. Adding 7 gives 19,
+unsigned division by 8 gives 2 and multiplication by 8 gives 16.
+
+`cc-alloc` checks the **proposed** total against the capacity before
+moving the pointer. If 16 fits, it returns the address at offset zero
+and leaves the pointer at offset 16. The size is a multiple of eight.
+The address needn't be. If the first block starts two bytes past a
+cell boundary, so does the next.
 
 <details>
 <summary>Source for the arena and allocation</summary>

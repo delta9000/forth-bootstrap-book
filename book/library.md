@@ -1,12 +1,18 @@
 # Writing a word into the dictionary
 
 Can we give `21` a name and use it with [`twice`](compiler-loop.md)?
-The seed already knows how to call a word. We need a word that puts
-`21` on the stack each time it runs.
+In the library, `21 constant half` defines a word called `half` that
+pushes 21. So `half twice die` should exit with
+status 42. The word `die` supplies the five zeros and the call number
+for `syscall6`.
 
-Save this job as `half.fth` and run `./seed-forth forth/010-lib.fth half.fth`
-from the source checkout. The library reads the job after its own
-definitions are in place.
+Let's separate looking up `half` from running it. The word `'` (tick)
+reads the next name and looks it up. On success it leaves the code
+address, or **execution token** (xt). The word `execute` takes that
+address off the stack and runs the word there.
+
+Save this job as `half.fth` and run `./seed-forth forth/010-lib.fth half.fth`.
+The library reads the job after its own definitions are in place.
 
 ```forth example=library status=42
 : twice dup + ;
@@ -14,23 +20,73 @@ definitions are in place.
 ' half execute twice die
 ```
 
-Expect silence and exit status 42. The second line **builds** a word.
-On the third line `'` (tick) looks up `half` and leaves its code address,
-the execution token or **xt**. `execute` runs the word at that address.
-Now `twice` has its 21. Writing `half twice die` on the last line gives
-the same result. Separating lookup from execution lets us follow the
-address through the library.
+Expect silence and exit status 42.
+
+## Where should execute return?
+
+How could we write `execute` with the words we already have?
+Suppose we left its body empty. The semicolon would still compile
+`ret 4`. Call the interpreter's return address R. With R on top of
+the return stack, we'd go straight back to the interpreter. We'd
+leave the address of `half` on the data stack for `twice` to double.
+
+Work backward from the two returns we want. The first must start
+`half`. The second, at the end of `half`, must get us back to R.
+If we replace R with the xt of `half`, where will the second return go?
+
+It would use whatever lay below R. We have to **keep R underneath
+the xt**. Draw the two stacks just before the first return. Which
+one word could fill the gap in `: execute ___ ;`?
+
+<details>
+<summary>Hint about the two stacks</summary>
+
+The xt is on the data stack. With the top at the right, the return
+stack must change from `R` to `R xt`. Recall how we
+[saved 21 across a call](seed.md#a-return-address-has-a-high-half-too).
+This time the cell we save is an address.
+
+</details>
+
+The whole definition is `: execute >r ;`. The trick is to give a
+return instruction the address where we want to **start**. Here are
+both stacks after each step, omitting older cells.
+
+| After | Data stack | Return stack |
+|---|---|---|
+| Entering `execute` | xt of `half` | R |
+| `>r` has returned to `execute` | empty | R, xt of `half` |
+| `ret 4` transfers control to `half` | empty | R |
+| `half` pushes its value and returns | 21 | empty |
+
+Each address occupies a full eight-byte cell. Tick returns zero for an
+absent name, and `execute` has no guard against jumping there.
+
+Try moving the lookup one word along. Replace the last line with
+`half ' twice execute die`. What's on each stack as `twice` starts?
+
+<details>
+<summary>Trace the two addresses</summary>
+
+At entry to `execute` the data stack holds 21 and the xt of `twice`.
+Only the xt moves to the return stack above R. The first return uses
+that xt, so `twice` starts with 21 on the data stack and R on the
+return stack. It doubles 21 and returns to R. The status is still 42.
+
+</details>
 
 ## Where the next byte goes
 
-A definition occupies consecutive bytes. Two addresses matter. The
-library defines `here-addr` as `state 16 +`, the address of the cell
-named `HERE`. The word `here` fetches that cell with `@` to find
-the address at which we can append a byte. If `here` returns `A`,
-`184 c,` writes the byte `B8` in hex at `A` and sets `HERE` to `A+1`.
-The next write must leave that byte intact. This is why the final store
-in `c,` targets `here-addr` and updates a whole cell, even when the
-payload is a single byte.
+Back on the second line, how does `constant` write the code for `half`?
+It needs a way to append bytes to the dictionary.
+The library defines `here-addr` as `state 16 +`, the address of the
+cell named `HERE`. The word `here` fetches that cell with `@` to find
+the first free byte.
+
+If `here` returns A, follow `184 c,` through the definition
+`: c, here c! here 1 + here-addr ! ;`. The first store, `c!`, writes
+one byte at A, hexadecimal `B8`. The second store, `!`, writes A+1
+into the whole cell at `here-addr`. The next byte will go beside `B8`.
 
 <details>
 <summary>Source for the cursor and the two writers</summary>
@@ -85,25 +141,6 @@ payload is a single byte.
 
 </details>
 
-## A return address is a cell
-
-How does `execute` call a word whose address it learns only at run time?
-Read `: execute >r ;` with the tops of both stacks at the right. Let
-**R** be the address where the interpreter should resume. The table
-shows the stacks after each operation, omitting older cells.
-
-| After | Data stack | Return stack |
-|---|---|---|
-| Entering `execute` | xt of `half` | R |
-| `>r` has returned to `execute` | empty | R, xt of `half` |
-| `ret 4` transfers control to `half` | empty | R |
-| `half` pushes its value and returns | 21 | empty |
-
-The xt takes the place of a return address for one return. The original
-caller still gets control at R. This relies on both addresses occupying
-a full eight-byte cell. It also relies on successful lookup. Tick returns
-zero for an absent name, and `execute` has no guard against jumping there.
-
 <details>
 <summary>Source for execution, stack operations and subtraction</summary>
 
@@ -150,17 +187,24 @@ zero for an absent name, and `execute` has no guard against jumping there.
 
 ## Writing a number in four bytes
 
-`die` pads the arguments to the seed's `syscall6` and calls exit.
-Before we write code for `half`, look for `,4` below. It writes four
-bytes, low byte first. Each unsigned division by 256 discards the byte
-just written. The pair of four-byte writes in the next section can thus
-represent any cell.
+To load 21 into `eax`, we need four bytes after `B8`. The word `,4`
+writes the low four bytes of a cell, low byte first. It starts with
+`dup c,`, which writes hexadecimal `15` and keeps 21 on the stack.
+Dividing by 256 discards the byte just written. Here the quotient is
+zero, so the remaining three bytes are `00 00 00`.
 
-The same division helps inspect a cell. Dividing by 2⁶³ leaves either 0
-or 1, the sign bit. That makes `0<` exact. For `a b <`, check that the
-mathematical difference `a − b` fits in a signed 64-bit cell first. The
-largest signed value minus negative one gives 2⁶³, which wraps to a cell
-with the sign bit set. This `<` would report true.
+<details>
+<summary>How far can we trust the library's comparisons?</summary>
+
+The word `-` takes `a b` and leaves `a − b`. To test whether a result
+is negative, `0<` divides the cell by 2⁶³ using unsigned division. That
+leaves either 0 or 1, the sign bit. The word `<` combines the two steps
+to test whether `a` is less than `b`. This works when the difference
+fits in a signed 64-bit cell. The largest signed value minus negative
+one gives 2⁶³, which wraps to a cell with the sign bit set. This `<`
+would report true.
+
+</details>
 
 <details>
 <summary>Source for system calls, comparisons and the four-byte writer</summary>
@@ -269,9 +313,10 @@ with the sign bit set. This `<` would report true.
 
 In `: constant : push-body, 0 state ! ;` the inner colon compiles as a
 call. When `constant` runs, that call consumes the name `half`, builds
-its header and enters compile mode. `push-body,` takes the waiting 21
-and writes the body. `0 state !` restores interpretation so the next
-token can run.
+its header and enters compile mode. `push-body,` takes the waiting 21.
+It calls `push-imm64,` to write the 18 bytes that push 21, then
+`ret,` to write a return. Finally `0 state !` restores interpretation
+so the next token can run.
 
 | Byte offsets from the new header | Contents |
 |---|---|
@@ -368,8 +413,9 @@ token can run.
 
 ## Check the size
 
-Run each of these jobs separately with the library. Predict the two
-exit statuses. Which bytes move when you change the name?
+Run each of these jobs separately with the library. The word `-`
+subtracts the top value from the one below it. Predict the two exit
+statuses. Which bytes move when you change the name?
 
 ```forth example=library status=31
 here 21 constant half here swap - die

@@ -1,14 +1,13 @@
 # Two ways to get 42
 
-What would it take to build a C compiler on a machine that has none?
-Start with a program small enough to read a byte at a time. Teach it
-to define new operations. Use those operations to write a compiler.
-Then ask the compiler to build one that other people have built,
-and compare the results.
+How do you build a C compiler on a machine that has none? Start with a
+program that can learn new operations. Give it enough definitions to
+read C and write machine code. Then give it the C source of a compiler.
 
-Our first program, the **seed**, is a 1,020-byte i386 executable,
-including its headers. It speaks a small dialect of Forth. Here is
-a complete file it can read.
+Our **seed** is a 1,020-byte program for i386, the 32-bit x86
+architecture. That count includes its executable headers. The seed
+understands 21 operations in a language called Forth. Here is a
+complete file it can run.
 
 ```forth example=seed status=42
 21 21 + 0 0 0 0 0 1 syscall6
@@ -24,6 +23,31 @@ int main(void) { return 42; }
 Both programs tell their caller **42**. The first one spells out how to
 leave a process. The second leaves that job to code the compiler writes.
 We will find the instructions that do it.
+
+## The whole bootstrap on one page
+
+Keep asking **which program is running, and what does it leave for the
+next one?** Follow the right column down to see how a computer that
+can read pairs of hex digits ends up compiling C.
+
+| What runs | What it makes possible |
+|---|---|
+| [Boot sector](tinycc.md#what-starts-the-machine) | These 512 bytes assemble the rest of the builder-hex0 kernel from hexadecimal text. |
+| [Kernel assembler](seed.md) | It turns another file of hex digits into the Forth seed. It also assembles a small command runner. |
+| [Forth seed](compiler-loop.md) | It reads definitions, writes machine instructions for them and runs them. Now the language can grow. |
+| [Library](library.md) | Forth words take over reading the input. They can load more files, make decisions and reserve memory. |
+| [C compiler written in Forth](load.md) | It builds the tools and the first TinyCC from C source. You can try it on `return 42;` first. |
+| [TinyCC compiling its own source](tinycc.md#compare-the-right-files) | Later builds give us files we can compare with those built by a different route. The first compiler to match is `tcc-boot1`. |
+
+Where does Forth stop and C begin? **The library and the compiler
+are both Forth definitions.** In one run the seed reads the library,
+loads the compiler and uses it to translate a C file. When that run
+ends, we have a new executable. Running it is a separate step.
+
+We'll use Linux to try each piece before putting them together in
+one boot. If you can read a small C function, you can start here.
+We'll learn Forth and the machine instructions as we need them.
+On a first pass you can leave the full source listings closed.
 
 ## Try the first file
 
@@ -94,11 +118,13 @@ Try changing one `21` to `22`. Predict the status before running it.
 <summary>Check the prediction</summary>
 
 Addition leaves 43. The five zeros and the call number stay in place,
-so the shell reports `exit 43`. On Linux the shell gets only the low
-eight bits of a normal exit status. A result of 299 would look the
-same. We will need stronger checks than an exit status.
+so the shell reports `exit 43`.
 
 </details>
+
+On Linux the shell gets only the low eight bits of a normal exit
+status. For instance, 256 looks just like zero. Keep that in mind
+when we [test the C compiler](cc-program.md#one-byte-the-shell-cannot-see).
 
 ## What has to stay true?
 
@@ -116,5 +142,5 @@ even if we change how we get there. We will follow three through the book.
 The [last chapter](tinycc.md) uses a different kind of evidence.
 It follows two build paths to the first point where their output
 files must agree. If you already know Forth, you can start with the
-compiler and come back to the word definitions as needed. Expand a
-source listing when you want the exact bytes behind a step.
+[journey of 42](load.md#follow-42-from-text-to-exit-status) and come
+back to the word definitions as needed.

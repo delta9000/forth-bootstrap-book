@@ -13,7 +13,7 @@ It keeps the number of the open file, the **descriptor**, in a cell
 called `INPUT`. Why require a file? On builder-hex0, descriptor 0
 carries commands from the disk and has no ordinary end of file.
 
-Each call to `key` fetches `INPUT` afresh and requests one byte.
+Each call to `key ( -- byte )` fetches `INPUT` afresh and requests one byte.
 This lets the library switch files between calls and resume the old
 one at the next unread byte. The seed uses zero for end of input.
 A failed read or a zero byte looks the same, so use text without
@@ -130,14 +130,24 @@ E9 26 FE FF FF              ; jmp fatal (rel32 = 0x14A - 0x324)
 </details>
 
 Bytes 1 through 32 separate tokens. `token` skips leading separators,
-collects bytes above 32 in a shared buffer called `TIB`, and consumes
-the first separator after the token. Trace a file containing exactly
-these eight bytes, without a final newline.
+collects bytes above 32 and consumes the first separator after the
+token. Here is our eight-byte file with a dot marking each space.
+There is no final newline. Offsets count bytes from the start.
 
 ```text
 offset  0 1 2 3 4 5 6 7
-byte    2 1   d u p   +
+byte    2 1 · d u p · +
 ```
+
+Suppose you have one area of memory, a **buffer**, to reuse for
+each token. After reading `dup`, its first three bytes spell `dup`.
+The next token overwrites the first byte with `+`. Now they spell
+`+up`. What could you hand to `find` along with the buffer's address
+so it knows where to stop?
+
+The seed hands it a byte count. Read `token ( -- addr length )` as
+two outputs, with the length on top. In the trace, `TIB` stands for
+the address of the buffer. Each row shows only the two new cells.
 
 | Call to `token` | Bytes in use | Stack result | Next unread byte |
 |---|---|---|---|
@@ -146,10 +156,9 @@ byte    2 1   d u p   +
 | Third | `+` | `TIB 1` | end |
 | Fourth | none | `TIB 0` | end |
 
-`TIB` in the stack column means the buffer's address. **The length
-selects the valid bytes, and the next call can overwrite them.**
-After `+` the old `u` and `p` can still be in memory. A reader that
-kept going until it saw a zero byte could accidentally look for `+up`.
+**Use only the counted bytes, before the next call overwrites them.**
+Even at the end, `token` returns two cells. The zero length tells the
+caller to stop.
 
 A token consisting of a single `\` discards the rest of its line.
 If the line feed itself ended that token, the next line is already
@@ -159,8 +168,10 @@ name. Parenthesized comments come later in the library.
 ## Follow the links
 
 A dictionary **header** holds the information for finding a word.
-The instructions begin at the very next byte. Their address is the
-word's **execution token**, abbreviated `xt`.
+Right after the header comes the code. Its address is the word's
+**execution token** (`xt`). Read `find ( addr length -- xt | 0 )`
+as “take the pair from `token` and return the code address or zero.”
+Zero means no match.
 
 | Offset from the header | Size | Meaning for `dup` |
 |---|---:|---|
@@ -172,10 +183,17 @@ word's **execution token**, abbreviated `xt`.
 
 Why four bytes for a link when a cell takes eight? Every header
 address fits in an i386 pointer. Using four bytes per link saves
-84 bytes across the 21 built-in words. This changes what a reader
-must do. A cell fetch at the start of `dup` would also pick up its
-flags, length and first two letters. That cell would look nonzero
-even though the link ends the chain.
+84 bytes across the 21 built-in words. Try reading the first eight
+bytes of the header on paper, as `@` would do.
+
+```text
+link          flags  length  d   u
+00 00 00 00   00     03      64  75
+```
+
+The link is zero but the whole cell is nonzero. Following the chain
+requires reading just the four link bytes or keeping only the low
+32 bits of the cell.
 
 The cell `LATEST` holds the newest header's address. `find` checks
 the length first and then compares every name byte. A mismatch sends
@@ -186,10 +204,9 @@ For `dup` the search goes all the way to the oldest header at
 `0x0804817D`. The seed saves that address in `LAST_FOUND` so the
 caller can inspect the flags. The address that `find` returns is
 `0x0804817D + 6 + 3`, or `0x08048186`, where the code begins.
-The formula `xt = header + 6 + length`
-works for all 21 built-in words and the words the seed adds.
-A miss returns zero. Only a hit gives `LAST_FOUND` meaning for this
-lookup.
+The formula `xt = header + 6 + length` works for all 21 built-in words
+and the words the seed adds. Only a hit gives `LAST_FOUND` meaning for
+this lookup.
 
 <details>
 <summary>Source for dictionary lookup</summary>
@@ -242,27 +259,29 @@ complete file?
 21 DUP + 0 0 0 0 0 1 syscall6
 ```
 
-<details>
-<summary>Check your prediction</summary>
-
 The length still matches, but uppercase `D` is byte `44` in hex and
 lowercase `d` is `64`. `find` returns zero and `DUP` fails as a
 decimal number. The seed writes `DUP?` and a newline to standard
 output, then exits with status 2. It never reaches `+`.
 
-The one-byte length field can hold at most 255. As soon as the reader collects
-a 256th byte it reports those 256 bytes followed by the same question
-mark and newline. That explains why `TIB` needs 258 bytes.
-
-</details>
+The one-byte length field can hold at most 255. As soon as the reader
+collects a 256th byte it reports those 256 bytes followed by the same
+question mark and newline. That explains why `TIB` needs 258 bytes.
 
 ## Crossing into the kernel
 
-The tail of a successful example has a purpose. `syscall6` takes six
-argument cells and a call number, with the call number on top. The
-instruction `int 0x80` transfers control to the kernel. For the exit
-request, the stack ends in `42 0 0 0 0 0 1`. The kernel sees call 1,
-status 42 and five unused arguments. Exit never returns.
+The seed appends a question mark and newline to `DUP` in the buffer
+and sends those five bytes with system call 4, **write**. We could
+make the same request from Forth. Compare these inputs to `syscall6`.
+
+| Request | Stack, call number on top | What the kernel does |
+|---|---|---|
+| Write | `1 TIB 5 0 0 0 4` | Send five bytes to standard output (descriptor 1) |
+| Exit | `42 0 0 0 0 0 1` | End the process with status 42 |
+
+The instruction `int 0x80` transfers control to the kernel. A
+successful write returns the number of bytes written, which
+`syscall6` leaves on the stack. Exit never returns.
 
 For calls that do return, the seed must restore `esi`. The kernel
 takes the fourth argument in that register, which normally points

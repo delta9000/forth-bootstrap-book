@@ -62,10 +62,16 @@
     main.querySelectorAll("pre > code").forEach(code => {
         const source = Array.from(code.classList).find(name => name.startsWith("file="));
         const chunk = Array.from(code.classList).find(name => name.startsWith("chunk="));
-        if (!source && !chunk) return;
+        const excerpt = Array.from(code.classList).find(name => name.startsWith("excerpt="));
+        if (!source && !chunk && !excerpt) return;
         const caption = document.createElement("div");
         caption.className = "book-listing-label";
-        caption.textContent = source ? `Source · ${source.slice(5)}` : `Source chunk · ${chunk.slice(6)}`;
+        if (excerpt) {
+            const range = Array.from(code.classList).find(name => name.startsWith("lines="));
+            caption.textContent = "Excerpt · " + excerpt.slice(8);
+            if (range) caption.textContent += " · lines " + range.slice(6).replace("-", "–");
+        } else if (chunk) caption.textContent = "Source chunk · " + chunk.slice(6);
+        else caption.textContent = "Source · " + source.slice(5);
         code.parentElement.before(caption);
     });
 

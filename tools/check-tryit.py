@@ -39,6 +39,7 @@ def run(argv, *, status=0, out=b"", err=b""):
 
 
 def check_example(where, kind, body, expect, runner):
+    image = None
     with tempfile.TemporaryDirectory() as folder:
         job = Path(folder) / ("job.c" if kind == "compiler" else "job.fth")
         job.write_bytes(body.encode())
@@ -55,13 +56,15 @@ def check_example(where, kind, body, expect, runner):
                     raise ValueError("refused input left an output file")
                 return
             run(command)
-            check_trace(where.split(":")[0], program.read_bytes())
+            image = program.read_bytes()
+            check_trace(where.split(":")[0], image)
             command = [*runner, program]
         else:
             command.append(job)
         out = (bytes.fromhex(expect["hex"]) if "hex" in expect
                else expect.get("output", "").replace(r"\n", "\n").encode())
         run(command, status=int(expect["status"]), out=out)
+    return image
 
 
 def check_trace(page, image):
@@ -71,7 +74,10 @@ def check_trace(page, image):
             raise ValueError(f"expected the 226-byte return-42 program, got {len(image)}")
         windows = {24: "54 80 04 08", 68: "e2 00 00 00 e2 00 00 00",
                    0x7e: "e8 5e 00 00 00", 0x90: "e8 2b 00 00 00",
-                   0xcc: "b8 2a 00 00 00 99 99", 0xe1: "c3"}
+                   0x95: "89 c3 b8 01 00 00 00 cd 80",
+                   0xc0: "55 83 ec 08 89 e5 81 ec 00 00 00 00",
+                   0xcc: "b8 2a 00 00 00 99 99 8d 65 08 5d c3",
+                   0xd8: "31 c0 31 d2 8d 65 08 5d c3", 0xe1: "c3"}
     elif page == "cc-types.md":
         windows = {0xeb: "0f 84 1f 00 00 00"}
     else:
@@ -82,15 +88,23 @@ def check_trace(page, image):
             raise ValueError(f"expected {hex_bytes} at file offset {offset:#x}")
 
 
+def check_pair(original, variant):
+    # 298 = 42 + 256. The high byte of the low word is invisible to the shell.
+    expected = bytearray(original)
+    expected[0xce] = 1
+    if variant != expected:
+        raise ValueError("return 298 must change only the byte at 0xce from 00 to 01")
+
+
 def required_cases(cases):
     # The trace and refusal chapters must still exercise their real paths
     # if a fence loses its tag or changes mode.
     required = Counter(
         (page + ".md", kind, "status")
         for kind, pages in (
-            ("seed", ["start", "seed", "reader", "compiler-loop", "compiler-loop", "compiler-loop"]),
+            ("seed", ["start", "seed", "seed", "reader", "compiler-loop", "compiler-loop", "compiler-loop"]),
             ("library", ["library", "library", "library", "control", "arena"]),
-            ("compiler", ["load", "cc-input", "cc-types"]),
+            ("compiler", ["load", "cc-input", "cc-types", "cc-expressions", "cc-program"]),
         ) for page in pages
     )
     required["cc-expressions.md", "compiler", "error"] = 1
@@ -111,13 +125,17 @@ def main():
         print(f"{len(cases)} example declarations checked, execution NOT RUN (--static)")
         return
     print("Running examples with", runner[0] if runner else "native i386 execution", flush=True)
+    images = {}
     for where, kind, body, expect in cases:
         try:
-            check_example(where, kind, body, expect, runner)
+            image = check_example(where, kind, body, expect, runner)
+            if image is not None:
+                images[where.split(":")[0]] = image
         except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
             sys.exit(f"{where}: {exc}")
         print(f"PASS {where} ({kind})", flush=True)
-    print(f"{len(cases)} examples passed")
+    check_pair(images["load.md"], images["cc-program.md"])
+    print(f"{len(cases)} examples passed, return 42 and return 298 differ only at 0xce")
 
 
 if __name__ == "__main__":

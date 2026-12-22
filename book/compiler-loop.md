@@ -1,42 +1,58 @@
 # When does a word run?
 
-Take the expression `21 dup +` and give its last two words a name. What
-value is on the data stack when the seed first sees `+`?
+In `21 dup +`, the last two words double a number. Let's give them
+a name. The first line below defines `twice ( n -- 2n )`. The second
+line uses it.
 
 ```forth example=seed status=42
 : twice dup + ;
 21 twice 0 0 0 0 0 1 syscall6
 ```
 
-The stack is empty. On the first line the seed writes two calls and a
-return instruction. On the second line it runs them with `21` on the
-stack. The program exits with status 42 and prints nothing.
+When the seed reads `dup` on the first line, what can it copy? The
+data stack is empty. The number 21 is still in the file. But `find`
+can already tell us where the code for `dup` lives. What could we
+write down now that will do the copying later?
+
+Write a call to `dup`. Follow it with a call to `+` and a return.
+Writing those instructions is **compiling**. On the second line the
+seed runs the instructions with `21` on the stack. The program exits
+with status 42 and prints nothing.
 
 ## Reading a definition
 
-The seed keeps its mode in a cell named `STATE`. The word `state` pushes
-**the address** of that cell. Use `state @` to fetch its contents,
-0 for interpretation or 1 for compilation. Two more cells matter here.
-`LATEST` points at the newest header and `HERE` points at the first
-free byte. The table measures `HERE` in bytes from its initial value,
-`0x0805A000`.
+The **outer loop** reads one token, acts on it and repeats. For a
+word such as `dup`, a single cell named `STATE` tells the loop which
+action to take. It's the first cell of the shared page. The word
+`state` gives its address, so `state @` fetches the mode.
 
-| Input consumed | Mode afterward | Change in the dictionary | `HERE` offset | Data stack |
+- **0, interpret.** Call the word now.
+- **1, compile.** Write a call at the first free byte in the dictionary.
+
+The cell `HERE` holds that first free address. Each time the seed writes
+bytes it advances `HERE` past them. Start at `0x0805A000` and count
+how many bytes each token adds.
+
+| After | Mode | Bytes added | `HERE` offset | Stack |
 |---|---|---|---:|---|
-| `: twice` | compile | 6 fixed bytes plus 5 name bytes | 11 | empty |
-| `dup` | compile | append call to `dup` | 18 | empty |
-| `+` | compile | append call to `+` | 25 | empty |
-| `;` | interpret | append return | 28 | empty |
+| `: twice` | compile | 6 fixed + 5 for the name | 11 | empty |
+| `dup` | compile | 7 for a call | 18 | empty |
+| `+` | compile | 7 for a call | 25 | empty |
+| `;` | interpret | 3 for a return | 28 | empty |
 | `21` | interpret | none | 28 | `21` |
 | `twice` | interpret | none | 28 | `42` |
 
-The colon reads `twice` itself, links the new header to the old one, and
-sets `LATEST` to the new header. Its name is already visible inside its
-own definition. The semicolon has flag bit 0 set. This makes it
-**immediate**, so the compiler runs it even in compile mode. It emits
-`ret 4` and returns the seed to interpretation. The colon has that bit
-clear, which lets a library word compile a call to `:` and build a
-header when it runs.
+The colon reads `twice` itself, links the new header to the old one
+and points `LATEST` at the new header. The seed can already look up
+`twice` while compiling its body.
+
+Why does `;` add only three bytes? If we wrote a call to it like
+any other word, we'd still be compiling when we reached `21`. We
+need `;` to run **now**. Bit 0 in its header's flags byte is set,
+marking it **immediate**. The loop calls an immediate word even in
+compile mode. The semicolon writes `ret 4` and sets `STATE` to zero.
+The colon has that bit clear, so a library word can contain a call
+to `:` and build a header when it runs.
 
 <details>
 <summary>Source for the mode cell and the two defining words</summary>
@@ -118,14 +134,15 @@ the data stack too.
 | Before reading the name | `21` |
 | After `token` | `21 TIB 5` |
 | After `find` | `21 0x0805A00B` |
-| After saving the code address in `ebx` and dropping it from the stack | `21` |
+| After saving the address in `ebx` and dropping it | `21` |
 | Inside `twice` after `dup` | `21 21` |
 | Inside `twice` after `+` | `42` |
 
-Leaving the address on the stack would double the address. Compiling
-a call or a number must also leave the stack as it found it. The
-library will keep addresses on the data stack across several tokens,
-then use them to fill gaps in the code.
+With the address still on top, `twice` would double that address.
+Dropping it exposes the waiting 21. Compiling a call or a number must
+also leave the stack as it found it. The library will keep addresses
+on the data stack across several tokens, then use them to fill gaps
+in the code.
 
 <details>
 <summary>Source for lookup, immediate execution and compiling calls</summary>
@@ -225,16 +242,13 @@ System call 4 writes the next seven bytes to descriptor 1.
 
 ## A name gets the first chance
 
-Only a failed lookup reaches the decimal parser. It starts at zero and
-replaces the value with `10 × value + digit` for each ASCII digit,
-keeping the low 64 bits. The seed accepts unsigned decimal text.
-An unrecognized `-5` or `0x41` takes the same fatal path as an unknown
-name.
-
-A failed `find` has already put a whole cell of zero on top of the
-stack. It is exactly the starting value the decimal reader needs.
-Dropping that cell and pushing a fresh zero would do the same work
-twice.
+How does the seed get the number 21? First it looks for a word
+spelled `21`. A failed `find` leaves zero on the stack. The seed uses
+that zero as the starting value for reading decimal digits. For
+each digit it computes `10 × value + digit`, keeping the low 64 bits.
+Reading `2` gives 2, then reading `1` gives 21. A single non-digit
+rules out a number. Unrecognized names such as `-5` and `0x41` are
+fatal.
 
 In interpret mode the number stays on the stack. In compile mode the
 seed writes a **literal**, code that will push the value when the
@@ -329,15 +343,10 @@ now? Predict the exit status before you run it.
 21 twice 0 0 0 0 0 1 syscall6
 ```
 
-<details>
-<summary>Check your prediction</summary>
-
 The second line defines a word named `21`. On the third line the
 dictionary search succeeds, so that word pushes its compiled literal
 `9`. The result is `18`. Move the definition of `21` after `syscall6`
 and the program exits with 42 before it ever reads that definition.
-
-</details>
 
 At end of input the seed exits with status 0 even if `STATE` still says
 compile. A file ending in `: twice dup +` can therefore appear to

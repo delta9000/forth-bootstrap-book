@@ -1,11 +1,17 @@
 # Branches and the outer interpreter
 
-A return can choose where execution continues. Can we use that to make
-a decision before the library has a conditional jump?
+We used a return to start `half`. Could a return also choose between
+two paths through a word?
 
-Put this job in `choose.fth` and run
-`./seed-forth forth/010-lib.fth choose.fth`. The commas are part of the
-names. Predict which number each call to `choose` leaves on the stack.
+Read `if, 72 else, 105 then,` as a choice. Take one cell, called the
+**flag**, from the data stack. A nonzero flag selects the first path,
+zero the second. The paths meet at `then,`. The commas are part of
+the names.
+
+The word `emit` pops a cell and writes its low byte to standard output.
+ASCII 72 is `H`, 105 is `i`, and `nl`
+pushes the code for a newline. Predict the output, then save this as
+`choose.fth` and run `./seed-forth forth/010-lib.fth choose.fth`.
 
 ```forth example=library status=0 output=Hi\n
 : choose if, 72 else, 105 then, ;
@@ -14,19 +20,22 @@ names. Predict which number each call to `choose` leaves on the stack.
 
 The result is `Hi` followed by a newline. Both paths consume one flag
 and leave one cell for `emit`. Whatever lies below the flag survives.
-We can use that agreement to check a different implementation in the
-[next chapter](arena.md).
 
 ## Building both paths
 
 `if,`, `else,` and `then,` are immediate. They run while we define
-`choose`. Each unfinished forward jump leaves the address of its
-empty target cell on the data stack. That address is called a **fixup**.
-Once the destination is known, the matching word fills the cell.
+`choose`, before we have a flag to test. When `if,` runs, how can it
+know where to send a zero flag? We haven't even read `72` yet.
 
-Call the first byte of the body B. This table counts bytes from B
-after the whole definition has been compiled. The job runs under the
-library's interpreter, which writes an 18-byte push for each literal.
+`if,` writes a call to `0branch` and reserves an eight-byte cell for
+the destination. It leaves the address of that cell on the data stack.
+We call this address a **fixup**. Compiling `72` leaves it alone.
+By the time `else,` has written a jump over the second path, `here`
+tells it where that path starts. So `else,` fills the first cell and
+leaves a new fixup for `then,`.
+
+Call the start address of the body B. Here is the finished definition.
+The library's interpreter writes an 18-byte push for each literal.
 
 | Input | Bytes from B | What runs later |
 |---|---:|---|
@@ -40,15 +49,32 @@ library's interpreter, which writes an 18-byte push for each literal.
 
 ## Taking one path
 
-When `0branch` starts, its return address is B+7, the address of data.
-It must replace that address before returning. Fetching the cell gives
-`target` = B+48. Stepping over the cell gives `past` = B+15.
+Start with the second jump. Suppose we've pushed 72 and called
+`branch`. Its return address is B+40. What would happen if it
+returned there? Which address should go on the return stack instead?
 
-`0=` turns the flag into a mask. For zero it sets every bit, so
-`past + (mask AND (target − past))` gives B+48. Execution pushes 105
-and returns. For 1 the mask is zero, so the result is B+15. Execution
-pushes 72 and reaches `branch`, which replaces B+40 with B+66. **Neither
-path executes the bytes of a target cell.**
+B+40 points to data. We want the address **stored there**, B+66, so
+we skip the push of 105. That's enough to write `: branch r> @ >r ;`.
+The word `r>` moves B+40 to the data stack, `@` fetches B+66 and
+`>r` puts B+66 on the return stack. The return takes us there.
+
+Now go back to `0branch`. It starts with B+7 on the return stack.
+Fetching the cell gives B+48. Stepping over the cell gives B+15.
+How do we choose without already having a conditional jump?
+
+The difference is 33 bytes. We can start at B+15 and add either
+33 or zero. The word `0=` gives us a **mask**, a cell of all ones
+for a zero input and all zeros otherwise. The word `and` keeps
+only the bits set in both inputs.
+
+| Flag | Mask from `0=` | Mask AND 33 | Return to | Push |
+|---|---|---|---|---|
+| 1 | All zeros | 0 | B+15 | 72 |
+| 0 | All ones | 33 | B+48 | 105 |
+
+**Neither path executes the bytes of a target cell.** In the
+[next chapter](arena.md) we'll keep the same choice and change
+how the two paths reach their destinations.
 
 <details>
 <summary>Source for branches, loops and early returns</summary>
@@ -172,14 +198,15 @@ immediate
 ## Who reads the next token?
 
 The library now has enough control flow to write its own interpreter.
-Even before the new interpreter runs, the library uses `[char] ?` to
-compile the byte value of a question mark. How can it choose the
-instructions for pushing that literal?
+Inside a definition, `[char] H` compiles the ASCII value of `H` as
+a literal. It should produce the same code as `72`. Both go through
+`compile-literal`.
 
-The library gives `compile-literal` a
-name with `defer`, then stores the xt of `push-imm64,` in the deferred
-word's data cell with `is`. Calling the deferred word fetches and executes
-the saved xt. The address in the cell must be valid before the first call.
+Here's another use for `execute`. The library writes
+`defer compile-literal` to define a word that fetches an xt from a
+cell and runs it. The line `' push-imm64, is compile-literal` fills
+that cell with the address of the word that writes the 18-byte push.
+The cell must be filled before the first call.
 
 <details>
 <summary>Source for data addresses, deferred words and literal emission</summary>
@@ -266,11 +293,13 @@ immediate
 
 </details>
 
-The seed reads the definition of `interpret` and runs the token
-`interpret` immediately after it. That call never returns. The new
-loop reads the rest of the library and then the job. Both loops look
-up a name before trying a number, so `-` stays a word. Which loop is
-running matters for the spelling of numbers.
+The seed reads the definition of `interpret` and runs it on the next
+line. That call never returns. The new loop reads the rest of the
+library and then the job. Both loops look up a name before trying
+a number, so `-` stays a word. The new loop also accepts negative
+decimal numbers and hexadecimal numbers prefixed with `$`. Individual
+words can still read their own input. For example, `[lit]` takes
+the next token as an unsigned decimal literal.
 
 | Input | Reader | Result |
 |---|---|---|
@@ -278,10 +307,10 @@ running matters for the spelling of numbers.
 | `$48` | Library's `interpret` | Hexadecimal 48, also 72 |
 | `[lit] $48` | Library's `[lit]` | Writes `$48?` and a newline to standard output, exits 2 |
 
-`[lit]` reads its own operand and requires unsigned decimal digits.
-Likewise, `read-token` skips parenthesized comments beginning with
-a standalone `(`, but `char` calls `token` directly. `char (` gives
-the byte 40.
+The same distinction matters for comments. The loop uses `read-token`,
+which skips parenthesized comments beginning with a standalone `(`.
+The word `char` calls `token` directly and pushes the first byte it
+finds. So `char (` gives the byte 40.
 
 <details>
 <summary>Source for reading, recognizing numbers and dispatching words</summary>
@@ -532,8 +561,8 @@ immediate
 
 The seed opened `forth/010-lib.fth`. How does its token reader reach
 `choose.fth`? Defining a new word named `key` would leave the old
-address in every existing call. Instead `native!` writes a five-byte
-jump at that address. Now even the seed's `token` reaches `file-key`.
+address in every existing call. The library uses `native!` to write a
+five-byte jump there. Now even the seed's `token` reaches `file-key`.
 This works because the original entry has space for the jump and all
 its callers enter at the first byte.
 
@@ -586,11 +615,12 @@ its callers enter at the first byte.
 </details>
 
 The library's last word, `include-job`, takes the path from argument 2.
-`included` saves the current file descriptor and switches input to the
-new one. At the end of that file, `file-key` closes it, restores the
-saved descriptor and supplies a line feed. There is room for sixteen
-waiting files, including the library. A failed open or a seventeenth
-waiting file ends the run with status 2.
+Inside a job, `include` takes a path from the next token. Both call
+`included`, which saves the current file descriptor and switches input
+to the new file. At its end, `file-key` closes it, restores the saved
+descriptor and supplies a line feed. There is room for sixteen waiting
+files, including the library. A failed open or a seventeenth waiting
+file ends the run with status 2.
 
 <details>
 <summary>Source for arguments, nested input and the job</summary>

@@ -1,9 +1,9 @@
 # Run the compiler
 
-The library can already open files, read names and write bytes. What
-else does it take to turn a C file into a program? Try a whole
-compilation first. The next six chapters follow the same input from its
-first token to the instruction that returns 42.
+We can now write a program that writes a program. The first one is a
+set of Forth definitions running on the seed. Its input is C. Its
+output is a file the processor can run. How does the number in this
+line get all the way back to the shell?
 
 ```c example=compiler status=42
 int main(void) { return 42; }
@@ -13,13 +13,16 @@ int main(void) { return 42; }
 
 Start in `forth-bootstrap/` with the [seed built](start.md#try-the-first-file).
 Use a fresh directory each time. That way a failed compilation
-cannot leave you running yesterday's program.
+cannot leave you running yesterday's program. The commands below keep
+`work` set so you can inspect the file afterward. On a machine without
+native i386 support, put `qemu-i386` before both `./seed-forth` and
+the line that runs `"$work/answer"`.
 
 ```sh
+work=$(mktemp -d)
+printf '%s\n' 'int main(void) { return 42; }' > "$work/answer.c"
 (
   set -eu
-  work=$(mktemp -d)
-  printf '%s\n' 'int main(void) { return 42; }' > "$work/answer.c"
   ./seed-forth forth/010-lib.fth tests/cc/job.fth "$work/answer" "$work/answer.c"
   wc -c < "$work/answer"
   status=0
@@ -33,6 +36,41 @@ status zero. It writes a 226-byte executable in ELF, the format Linux
 loads. The **executable** must exit with status 42. If you see a
 diagnostic beginning with `cc: line`, the compiler stopped first.
 The line counts through preprocessed input, including inserted files.
+
+## Follow 42 from text to exit status
+
+If we searched the executable for the two characters `4` and `2`,
+would we find the instruction that returns 42? Those characters occupy
+two bytes, `34 32` in hexadecimal. Their **value** fits in one byte,
+`2a`. Look at the two files side by side. The offsets passed to
+`od` here are decimal, counted from zero.
+
+```sh
+od -An -tx1 -j24  -N3  "$work/answer.c"
+od -An -tx1 -j204 -N12 "$work/answer"
+```
+
+```text
+34 32 3b
+b8 2a 00 00 00 99 99 8d 65 08 5d c3
+```
+
+Here is the whole journey. The links open the steps we'll work out in
+detail. From here on, output offsets starting with `0x` are hexadecimal.
+For example, `0xcc` is the same offset as 204 above.
+
+| Who is working? | Where is 42? |
+|---|---|
+| [Lexer](cc-input.md#keep-the-right-facts) | The digits become a number token. Its value is 42. Its spelling is still available. The next character, `3b` in hex, is the semicolon. |
+| [Expression parser](cc-expressions.md#one-number-and-a-semicolon) | It asks for the [C type](cc-types.md#count-bytes-on-the-target) of `42` and records `int`. It passes the value to a Forth word that writes instructions. |
+| [Instruction writer](cc-output.md#carry-a-value-in-two-registers) | At offset `0xcc` it writes `b8 2a 00 00 00 99`. These bytes will put 42 in the register pair `edx:eax`. |
+| [Return statement parser](cc-statements.md#who-consumes-the-semicolon) | It writes the second `99` for the return type and five bytes that restore the caller's state and return. It consumes the waiting semicolon. |
+| [File writer](#where-does-compilation-end) | After filling in missing addresses and sizes, the compiler writes all 226 bytes to disk. The compiler is finished. |
+| [Processor running the new file](cc-program.md#start-the-executable) | A call reaches `main`. The load runs, `main` returns, and the caller passes 42 to the kernel as the exit status. |
+
+Cover the last row. At which of the earlier steps did the new
+program run? **None of them.** Up to the end of the fifth row the
+instructions for `main` were data in the hands of the Forth program.
 
 ## Who reads each argument?
 
@@ -49,11 +87,16 @@ for the remaining arguments by index.
 | 3 | `"$work/answer"` | Output path |
 | 4 | `"$work/answer.c"` | Input path |
 
-Read the job from the top. The first `include` gives it the compiler
-vocabulary. `tool-output` lets the driver ask for the output name later.
-The two uses of argument 4 give the preprocessor a place to look for
-nearby headers and put the file on the input list. The last `include`
-runs the driver.
+Read the job below from the top. The first `include` loads the
+compiler's definitions. In `[lit] 3 arg`, `[lit]` supplies the number 3
+and `arg` fetches the address of the third argument after the program
+name. Putting that code in `tool-output` lets the driver ask for the
+output path later.
+
+Why fetch argument 4 twice? First `dup zlen` keeps the address of the
+input name and counts its bytes up to the terminating zero. The
+preprocessor uses the name to find nearby headers. The second use
+adds the file to the input list. The last `include` runs the driver.
 
 ```forth file=tests/cc/job.fth
 \ tests/cc/job.fth -- the seed's job that compiles one test program.
@@ -74,8 +117,8 @@ include tinycc/tool-compile.fth
 <summary>The exact compiler load order</summary>
 
 The library is already running. Its `include` reads these files in
-order. For example, the lexer can use the source cursor defined by the
-I/O layer. Moving a caller ahead of its definitions would leave a name
+order. For example, the lexer uses `cc-peek-char` and `cc-next-char`
+from the I/O layer. Moving a caller ahead of its definitions would leave a name
 unresolved unless an earlier word already provides that interface.
 
 ```forth file=forth/layers.fth
@@ -104,10 +147,24 @@ include cc/119-cc-runtime.fth
 
 ## Where does compilation end?
 
-Read `tool-main` at the foot of the listing first. `cc-load-files` and
-`cc-preprocess` make the text the parser will see. The compiler reserves
-a header, emits the program, then fills in the addresses and sizes it
-could only learn by reaching the end. Only then does it open the output.
+Which has to happen first, writing the file size into the header
+or compiling the last function? The header goes at the front, but
+we learn the size at the end. One way out is to reserve the header
+in memory and fill it in later. Here is the driver doing just that.
+
+```forth excerpt=tinycc/tool-compile.fth lines=32-36
+: tool-main
+  cc-load-files cc-preprocess cc-out-init cc-globals-init
+  cc-emit-elf-header cc-native-program cc-finalize-globals cc-finalize-elf
+  tool-write-output bye ;
+tool-main
+```
+
+Read each line left to right. `cc-load-files` and `cc-preprocess` make
+the text the parser will see. `cc-emit-elf-header` reserves the header.
+`cc-native-program` builds the code. `cc-finalize-elf` fills in the
+sizes. Only then does `tool-write-output` open the destination. The
+final `tool-main` calls the word we just defined.
 
 <details>
 <summary>The driver and its write loop</summary>
@@ -167,3 +224,6 @@ A failed write can leave a partial file. Always check the driver's
 status before running it.
 
 </details>
+
+Next, put the executable aside and follow [the two digits in the
+input](cc-input.md) before they become a number.
