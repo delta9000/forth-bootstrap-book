@@ -135,19 +135,20 @@ class BuildComparison(unittest.TestCase):
         shown = re.search(r"```c\n(.*?)\n```", chapter, re.S)[1]
         self.assertEqual((shown + "\n").encode(), b"".join(wrapper.splitlines(keepends=True)[-7:]))
 
-    def test_destinations_of_the_two_calls_to_main(self):
+    def test_destinations_of_the_three_calls_to_main(self):
         chapter = (edition.BOOK / "tinycc.md").read_text()
         # The host builds are checked separately. Decode the bytes in the table.
         start = int(re.search(r"Call at `(0x[0-9a-f]+)`", chapter)[1], 16)
         self.assertEqual(start, 0x90)
         calls = re.findall(r" bytes \| `(e8(?: [0-9a-f]{2}){4})` \|", chapter)
-        self.assertEqual(len(calls), 2)
-        for call, target in zip(calls, (0xc0, 0x10bf)):
+        self.assertEqual(len(calls), 3)
+        for call, target in zip(calls, (0xc0, 0xe1, 0x10bf)):
             raw = bytes.fromhex(call)
             distance = int.from_bytes(raw[1:], "little", signed=True)
             self.assertEqual(start + len(raw) + distance, target)
             self.assertIn(hex(target), chapter)
-        self.assertIn(f"Expect `{calls[1]}`", chapter)
+        self.assertIn(f"315\n{calls[1]}\nexit 43", chapter)
+        self.assertIn(f"Expect `{calls[2]}`", chapter)
 
     def test_first_agreement_and_local_compiler_pins(self):
         chapter = (edition.BOOK / "tinycc.md").read_text()
@@ -229,6 +230,30 @@ class ExecutedExamples(unittest.TestCase):
         for other in (original, variant[:-1], variant + b"x", bytes([1]) + variant[1:]):
             with self.assertRaisesRegex(ValueError, "0xce"):
                 tryit.check_pair(original, other)
+
+    def test_missing_saved_operand(self):
+        image = bytearray(0xdc)
+        for pos in (0xd2, 0xda):
+            image[pos:pos + 2] = bytes.fromhex("52 50")
+        tryit.check_trace("cc-expressions.md", image)
+        for pos in (0xd2, 0xda):
+            changed = image.copy()
+            changed[pos] = 0x90
+            with self.assertRaisesRegex(ValueError, f"offset {pos:#x}"):
+                tryit.check_trace("cc-expressions.md", changed)
+
+    def test_wrapper_call_skips_setup(self):
+        image = bytearray(315)
+        image[0x90:0x95] = bytes.fromhex("e8 4c 00 00 00")
+        image[0xcc:0xd1] = bytes.fromhex("b8 01 00 00 00")
+        image[0xe1:0xed] = bytes.fromhex("55 83 ec 08 89 e5 81 ec 00 00 00 00")
+        tryit.check_trace("tinycc.md", image)
+        with self.assertRaisesRegex(ValueError, "315-byte"):
+            tryit.check_trace("tinycc.md", image[:-1])
+        # Using the old distance would still produce a valid call, but to setup.
+        image[0x91] = 0x2b
+        with self.assertRaisesRegex(ValueError, "offset 0x90"):
+            tryit.check_trace("tinycc.md", image)
 
     def test_changed_branch_displacement(self):
         image = bytearray(0x110)

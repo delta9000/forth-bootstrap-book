@@ -82,18 +82,30 @@ to the kernel. It sets just the registers the exit call needs,
 
 ## One byte the shell cannot see
 
-Change only the literal. Predict the file size, the first byte that
-will change and the exit status.
+Can you change just the literal so **one byte of the executable
+changes and the shell still sees 42**? Find the smallest positive
+value that works. Write down the new load in hex and mark the
+changed byte before you compare it with ours.
+
+<details>
+<summary>Hint about the exit status</summary>
+
+The shell sees the [low eight bits](start.md#read-the-stack).
+Keep `2a` as the low byte and increase the next byte by one.
+
+</details>
+
+<details>
+<summary>Check the literal and the load</summary>
 
 ```c example=compiler status=42
 int main(void) { return 298; }
 ```
 
-<details>
-<summary>Hint about the instruction</summary>
-
-298 is 42 + 256. Both values fit the short load. The four-byte
-operand starts at `0xcd`, least significant byte first.
+The next integer with the same low byte is 42 + 256, or 298.
+Both fit the short load, so the file stays at 226 bytes. The
+new load is `b8 2a 01 00 00 99`. Count from `0xcc` and you'll find
+the only change at `0xce`, where `00` became `01`.
 
 </details>
 
@@ -129,15 +141,11 @@ columns give the old and new byte values in octal.
 
 </details>
 
-Both files are 226 bytes. Only the byte at `0xce` changes, from
-`00` to `01`. The low byte stays `2a`, so **both programs exit with
-status 42**. A compiler that wrote the first file twice would pass
-an exit status test. The book's check compares every byte.
+A compiler that wrote the first file twice would pass an exit
+status test. The book's check compares all 226 bytes.
 
-Keep one other offset in mind. The call to `main` starts at
-`0x90`. When we replace our one-line program with
-[the source of TinyCC](tinycc.md), which part of that call has to
-change?
+So far we've changed the number that `main` returns. What happens
+to the call at `0x90` if we [move the whole function](tinycc.md)?
 
 ## Source for declarations, entry and startup
 

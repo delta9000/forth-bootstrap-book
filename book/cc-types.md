@@ -19,14 +19,14 @@ suffix, 42 fits a signed 32-bit `int`. The suffix `LL` selects
 | `return 42;` | `int` | `int` |
 | `return 42LL;` | `long long` | `int` |
 
-The parser saves the expression type in `cc-last-expr-type`. The
-return statement uses `cc-native-return-type` to convert the result
-to the type the caller expects.
+The parser saves the expression type in `cc-last-expr-type`. To
+finish the return, it reads `cc-native-return-type` and writes
+instructions to convert the result to the type the caller expects.
 
 ## Fit a type in one cell
 
-The compiler represents a type by a number. `ty-make` takes the
-base type and the number of pointer levels, with the count on top.
+The compiler stores a type code in one Forth cell. `ty-make` takes
+the base type and the number of pointer levels, with the count on top.
 
 ```forth excerpt=cc/060-cc-types.fth lines=53-54
 : ty-make

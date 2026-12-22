@@ -1,9 +1,9 @@
 # Parsing the expression
 
-After `return`, the parser finds `42`. That could be the entire
-expression or the start of something longer, such as `42 + 1`.
-Either way the compiler can already write the instructions to
-load 42.
+After `return`, the Forth word `cc-parse-return` finds `42`. It
+[gives the token back](cc-input.md#give-one-token-back) and calls
+`cc-parse-expr`. The number could stand alone or start an expression
+like `42 + 1`. Either way we can already write the load of 42.
 
 ## One number and a semicolon
 
@@ -28,12 +28,14 @@ succeeds. The next two lines do the work.
 - `tok-num @` puts 42 on the Forth stack. `cc-emit-mov-edx:eax-int`
   consumes it and writes instructions to the output buffer.
 
-`exit,` returns from this Forth word. The value has left the Forth
-stack. **The output buffer now holds instructions to recreate 42.**
+When Forth defined `cc-parse-operand`, `exit,` wrote a return
+instruction into that word. The processor takes that return now.
+The value has left the Forth stack. **The output buffer now holds
+instructions to recreate 42.**
 
 The parser looks for an operator and finds `;`. Each level that
-looks at the semicolon [gives it back](cc-input.md#give-one-token-back).
-Eventually control returns to the word that started the expression.
+looks at the semicolon gives it back. Follow those calls back up
+to `cc-parse-expr`.
 
 ```forth excerpt=cc/100-cc-expr.fth lines=1489-1491
 : cc-parse-expr
@@ -84,13 +86,15 @@ int main(void) { return 84LL / 2; }
 <details>
 <summary>Follow the subtraction on the stack</summary>
 
-`cc-parse-add` asks `cc-parse-mul` for each operand of `-`. The first
-call reads 50. The second reads all of `2 * 4`. Loading 2 would
-overwrite 50, so the compiler emits instructions to save 50 on the
-C program's stack.
+`cc-parse-add` calls `cc-parse-mul` twice. The first call reads 50.
+The second reads all of `2 * 4`. Loading 2 would overwrite 50, so
+between the calls the Forth word `cc-emit-push-edx:eax` writes
+two bytes, `52 50` in hex, to the output buffer.
 
-Here are the values at run time, in decimal. The top of the
-temporary stack is on the right.
+When the C program runs, `52` pushes `edx` and `50` pushes `eax`.
+That second byte is an instruction. The value 50 is already in
+`eax`. The two pushes save the pair on **the C program's stack**.
+Here are the temporary values in decimal, with the top at right.
 
 | Operation | Temporary stack | `edx:eax` |
 |---|---|---|

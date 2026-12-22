@@ -52,7 +52,9 @@ the decimal loop uses each one.
   tk-num tok-kind ! ;
 ```
 
-Start at zero. Between `begin,` and `while,` we test two conditions.
+When Forth loads the compiler, `[lit] 0` compiles a push. When
+the lexer runs, that push starts the running value at zero on
+the Forth stack. Between `begin,` and `while,` we test two conditions.
 `cc-eof? 0=` asks whether any input remains. `cc-peek-char digit?`
 asks whether the next byte is a digit.
 

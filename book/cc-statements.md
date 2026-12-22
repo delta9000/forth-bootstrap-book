@@ -1,15 +1,15 @@
 # Finishing the return
 
-The load ends with `99`, which extends the sign of `eax` into
-`edx`. The next byte does the same thing again. The return parser
-shows us why.
+`cc-parse-expr` has returned to `cc-parse-return` with six bytes
+written and a semicolon pending. Find that call below. The very
+next line writes the second `99`.
 
 ## Who consumes the semicolon?
 
-Look at `cc-parse-return`. A function returning `void` can use a bare
-`return;`, so the parser has to inspect the next token before it
-asks for an expression. In Forth, `[char] ;` supplies the character
-code 59. The final `;` ends the Forth definition.
+A function returning `void` can use a bare `return;`, so the
+parser inspects the next token before asking for an expression.
+In Forth, `[char] ;` supplies the character code 59. The final `;`
+ends the Forth definition.
 
 ```forth excerpt=cc/110-cc-decl.fth lines=355-368
 : cc-parse-return
@@ -46,9 +46,9 @@ action. Both offsets count from zero.
 | Convert the result and emit the return | 27 | `;` | `0xd8` |
 | Take the semicolon | 27 | none | `0xd8` |
 
-The expression parser reads past `;` while looking for another
-operator. It leaves the token pending. The return parser can now
-write six more bytes without reading any more input.
+The expression parser read the semicolon while looking for another
+operator. The return parser leaves it pending while it writes the
+next six bytes. The input position stays at 27.
 
 ## Why the sign extension runs twice
 
@@ -69,7 +69,8 @@ pointer, to restore the caller's stack before returning.
 | `0xd6` | `5d` | Recover the caller's frame pointer. |
 | `0xd7` | `c3` | Return to the caller. |
 
-Finally `cc-expect-punct-c` takes the pending semicolon. If it
+The `c3` at `0xd7` will return from `main`. Forth is still running.
+`cc-expect-punct-c` takes the pending semicolon. If it
 ignored the saved token and read from byte 27, it would skip a
 space, find `}` and report a missing semicolon.
 
@@ -94,8 +95,8 @@ would take this jump and return zero.
 
 </details>
 
-We can now read all twelve bytes of `return 42;`. The last one
-tells the processor to return. [Who called `main`?](cc-program.md)
+We can now read all twelve bytes of `return 42;`.
+[Who calls `main`?](cc-program.md)
 
 ## Source for statements and return
 

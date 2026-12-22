@@ -33,11 +33,14 @@ printf '%s\n' 'int main(void) { return 42; }' > "$work/answer.c"
 Expect `226` and `exit 42`. The compiler runs silently, so under QEMU
 you may wait a minute for the first line.
 
-**Two programs ran.** First the seed ran the compiler, a set of
-Forth definitions. The compiler wrote a 226-byte ELF file, an
-executable Linux can load, and exited with status zero. Its 8 MiB
-[arena](arena.md#reserving-space-for-the-compiler) stayed in the
-compiler process. The new program exited with status 42.
+**Two programs ran.** In the first, the seed compiled the Forth
+definitions of the C compiler into its dictionary. Then it ran
+those words on `answer.c` and wrote `answer`, a 226-byte ELF file
+that Linux can load.
+
+When that process exited with status zero, its dictionary and
+8 MiB [arena](arena.md#reserving-space-for-the-compiler) disappeared.
+The shell ran `answer` in a new process. That program exited with 42.
 
 If you see `cc: line`, the compiler stopped first. Its line number
 counts through the preprocessed input, including inserted files.
@@ -73,8 +76,8 @@ one byte into the second line. That line starts at offset 204, or
 | [Finish the return](cc-statements.md#who-consumes-the-semicolon) | Six more bytes convert the result and return to the caller. |
 | [Run the file](cc-program.md#start-the-executable) | The caller passes 42 to the kernel as the exit status. |
 
-Only the last row runs the new instructions. Until then the Forth
-program treats them as data.
+Only the last row runs the instructions in `answer`. Until then
+the Forth program treats them as data.
 
 ## Where does compilation end?
 
@@ -91,11 +94,12 @@ the **driver**, the Forth code that puts the steps in order.
 tool-main
 ```
 
-Read the first line of the body from left to right. The driver loads
-the input, preprocesses it and prepares the output and global data.
-The next line writes the ELF headers, generates the program and
-finishes the data. Only now does `cc-finalize-elf` know what sizes to
-write back into the headers. `tool-write-output` writes the file.
+The first `tool-main` names the word we're defining. The last
+`tool-main` runs it. Only now does `cc-load-files` read `answer.c`.
+The driver preprocesses the input, prepares storage and writes
+the ELF headers. Once `cc-native-program` generates the code and
+`cc-finalize-globals` finishes the data, `cc-finalize-elf` can fill
+in the sizes. `tool-write-output` writes the file. `bye` ends Forth.
 
 <details>
 <summary>Source for the job and the compiler load order</summary>

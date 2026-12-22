@@ -132,9 +132,13 @@ C2 04 00                    ; ret 4
 
 ### A test that a half-width copy would fail
 
-In `21 dup +` every high half is zero. Try doubling 2³² and predict
-the exit status. The word `/` divides the second value by the top
-one, treating both as unsigned and dropping the remainder.
+In `21 dup +` every high half is zero. Try doubling 2³² instead.
+The shell sees only the low eight bits, so how can we make a
+missing high half show up in the exit status?
+
+The word `/` divides the second value by the top one, treating
+both as unsigned and dropping the remainder. Predict the status
+with a full copy and with a copy whose high half is always zero.
 
 ```forth example=seed status=3
 4294967295 1 + dup + 4294967296 + 4294967296 /
@@ -143,8 +147,9 @@ one, treating both as unsigned and dropping the remainder.
 
 Call `4294967296` (2³²) `B`. Adding one to `B − 1` carries into
 the high half, giving `1:0`. Now `dup +` gives `2 × B`. Adding
-another `B` and dividing by `B` gives **exit status 3**. Losing
-the high half of the copy makes it worth zero and gives status 2.
+another `B` and dividing by `B` gives **exit status 3**. If the
+copy has a zero high half, it contributes nothing and we get 2.
+Dividing by 2³² brought the high half down where the shell can see it.
 
 <details>
 <summary>Source for arithmetic and bit operations</summary>

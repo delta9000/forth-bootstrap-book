@@ -54,15 +54,34 @@ in `half`. Count bytes from the start of the body, B.
 ## Taking one path
 
 Suppose we've pushed 72 and called `branch`. Its return address,
-B+40, points to data. Use the table to find the address we need
-on the return stack to skip the push of 105.
+B+40, points to data. Use the table to find where `branch` must
+return to skip the push of 105 and leave 72 on the data stack.
 
-We want B+66, **stored at B+40**. That gives us `: branch r> @ >r ;`.
-First `r>` moves B+40 to the data stack, then `@` fetches B+66 and
-`>r` puts B+66 on the return stack.
+On paper, fill the gap in `: branch ___ ;` with three words.
+Your definition should still work if the second path grows longer.
 
-Now try `0branch`. Its return address is B+7. Stepping over the
-cell gives B+15. Fetching it gives B+48, another 33 bytes along.
+<details>
+<summary>Hint about the target cell</summary>
+
+`@` fetches a cell, but it needs the cell's address on the data
+stack. Which word gets B+40 there? Which word puts the result
+where `ret 4` will take it?
+
+</details>
+
+<details>
+<summary>Check your three words</summary>
+
+The library uses `: branch r> @ >r ;`. First `r>` puts B+40 above
+72 on the data stack. Then `@` replaces B+40 with B+66, and `>r`
+moves B+66 to the return stack. Omitting `@` would send the
+processor back to B+40 to run the target cell as code.
+
+</details>
+
+The jump takes us to B+66, **stored at B+40**. Now try `0branch`.
+Its return address is B+7. Stepping over the cell gives B+15.
+Fetching its contents gives B+48, another 33 bytes along.
 We can choose by adding either 33 or zero to B+15.
 
 `0=` turns the flag into a **mask**, all ones for zero and all zeros

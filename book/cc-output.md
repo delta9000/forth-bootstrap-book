@@ -1,8 +1,8 @@
 # Six bytes to load 42
 
-The expression parser has put 42 on the Forth stack. Now
-`cc-emit-mov-edx:eax-int` must write instructions that put the same
-value in `edx:eax` when the C program runs.
+Go back to the moment `tok-num @` put 42 on the Forth stack.
+How does `cc-emit-mov-edx:eax-int` turn that cell into instructions
+that will put 42 in `edx:eax` when the C program runs?
 
 ## Carry a value in two registers
 
@@ -18,16 +18,13 @@ shorter way. Load `eax`, then copy its sign bit into every bit of
 ```
 
 The word `x{` uses the [same hex reader as `c{`](control.md#where-the-bytes-go).
-Here it compiles a literal and a call to `cc-emit-byte` for each byte.
-That word appends the byte to `cc-out-buf` and advances `cc-out-pos`,
-the offset of the next free byte.
-
 Follow `b8` through three steps.
 
-1. **Load the compiler.** The Forth reader sees `x{ b8 }` inside a
-   definition. It compiles a call that will write `b8`.
-2. **Compile the C file.** The definition runs. It writes `b8` at
-   offset `0xcc`. Then `cc-emit-4le` takes 42 off the Forth stack and
+1. **Load the compiler.** Inside the Forth definition, `x{ b8 }`
+   compiles a literal and a call to `cc-emit-byte` into the dictionary.
+2. **Compile the C file.** That call writes `b8` at offset `0xcc`
+   in `cc-out-buf` and advances `cc-out-pos` to the next free byte.
+   Then `cc-emit-4le` takes 42 off the Forth stack and
    writes `2a 00 00 00`, least significant byte first. The last
    call to `cc-emit-byte` appends `99`.
 3. **Run the executable.** The processor reads `b8 2a 00 00 00` as
@@ -57,8 +54,8 @@ chooses the short load. Otherwise it writes separate loads for
 
 That accounts for `b8 2a 00 00 00 99`. Look again at the
 [executable](load.md#follow-42-from-text-to-exit-status). The next
-byte is **another `99`**. To find out why, return to the
-[word that asked for the expression](cc-statements.md#who-consumes-the-semicolon).
+byte is **another `99`**. Who wrote it? Follow `cc-parse-expr` back
+to [its caller](cc-statements.md#who-consumes-the-semicolon).
 
 ## Source for the executable format and instructions
 

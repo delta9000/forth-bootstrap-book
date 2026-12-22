@@ -20,44 +20,48 @@ Save this job as `half.fth` and run `./seed-forth forth/010-lib.fth half.fth`.
 The seed loads the library, which reads the job. Expect silence and
 exit status 42.
 
-Could we replace `' half` with `token half find`? Trace it on paper.
-The interpreter [reuses the buffer](compiler-loop.md#what-the-loop-must-leave-alone)
+The library defines tick as `: ' token find ;`. Could we replace
+`' half` with `token half find`? Trace it on paper. Which four bytes
+will `find` see in each case?
+
+<details>
+<summary>Check the spelling in the buffer</summary>
+
+Inside tick the two compiled calls run back to back. The buffer
+still holds `half` when `find` runs.
+
+At the top level the interpreter [reuses the buffer](compiler-loop.md#what-the-loop-must-leave-alone)
 to read `find`, overwriting all four letters of `half`. So `find`
 looks up **itself**.
 
-The library defines tick as `: ' token find ;`. The two compiled
-calls run back to back, so `find` sees `half`. Now we have its address.
+</details>
 
 ## Where should execute return?
 
-At the start of `execute` we have two addresses.
+Keep `' half` in the file. At the start of `execute` we have two
+addresses.
 
 - The data stack holds `xt`, the address of the first instruction in `half`.
 - The return stack holds `R`, where the interpreter resumes to
   read the next word, `twice`.
 
-An empty definition of `execute` still ends in `ret 4`. It takes
-`R` straight away, leaving `twice` to double the address of `half`.
-
-Work backward from the two returns we want. The return from
-`execute` must take `xt` to start `half`. The return from `half`
-must take `R` to resume the interpreter. Each return consumes
-one cell, so we need **`R` underneath `xt`**.
-
-Draw both stacks just before `execute` returns. Fill the gap in
-`: execute ___ ;` with one word.
+Work backward. The `ret 4` at the end of `execute` must start
+`half`. The `ret 4` at the end of `half` must resume the interpreter.
+Each takes one cell. Draw both stacks just before `execute` returns.
+What single word fills the gap in `: execute ___ ;`?
 
 <details>
 <summary>Hint about the two stacks</summary>
 
-Recall how we [saved 21 across a call](seed.md#a-return-address-has-a-high-half-too).
-This time we move `xt` from the data stack and leave `R` in place.
+Try leaving the gap empty. The first return takes `R` straight away,
+leaving `twice` to double the address of `half`. Which cell should
+come off first? Recall how we [saved 21 across a call](seed.md#a-return-address-has-a-high-half-too).
 
 </details>
 
-The definition is `: execute >r ;`. As before, the call to `>r`
-saves a temporary address `T`. Here `T` points to the `ret 4` at
-the end of `execute`.
+We need **`xt` above `R`** on the return stack. That gives us
+`: execute >r ;`. As before, the call to `>r` saves a temporary
+address `T`. Here `T` points to the `ret 4` at the end of `execute`.
 
 Follow the bold cell, `xt`. The top of each stack is on the right.
 A dash means no cells from this trace.
@@ -80,14 +84,16 @@ The interpreter resumes with 21 ready for `twice`. This depends
 on a successful lookup. Tick gives zero for a missing name, and
 `execute` would jump to address zero.
 
-Replace the last line with `half ' twice execute die`. Predict
-what's on each stack as `twice` starts.
+Rewrite the last line of `half.fth` so that `half` runs by name
+and `execute` runs `twice`. Before you try it, predict what's on
+each stack as `twice` starts.
 
 <details>
-<summary>Trace the two addresses</summary>
+<summary>Check the line and both stacks</summary>
 
-Here `xt` is the code address of `twice`. The data stack starts
-as `21 xt`. Only `xt` moves above `R`. The first return takes
+Use `half ' twice execute die`. Now `xt` is the code address of
+`twice`. At the start of `execute` the data stack holds `21 xt`.
+Only `xt` moves above `R`. The return from `execute` takes
 `xt`, so `twice` starts with `21` on the data stack and `R` on the
 return stack. It doubles 21 and returns to `R`. The interpreter
 reads `die`, and the exit status is still 42.
