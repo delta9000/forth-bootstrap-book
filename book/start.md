@@ -3,18 +3,23 @@
 How do you build a C compiler on a machine that has none?
 
 Start with a **seed**, a program small enough to write by hand.
-We can fit the first eleven Forth operations, called **words**, in
-a 512-byte boot sector. One of them is `+`. Later we'll add
-`syscall6`, a word that lets us ask the operating system to do
-something. Here we ask it to end the program.
+Our 512-byte boot sector knows eleven Forth operations, called
+**words**. One of them is `+`, so the sector can already run
+`21 21 +` and get 42. How do we get that answer back to a shell?
+
+We need a **kernel**, the part of the operating system that runs
+programs and handles system calls. For the exercises we'll use
+Linux and an 854-byte Forth seed that already knows `syscall6`.
+Here that word asks Linux to end the program.
 
 ```forth example=seed status=42
 21 21 + 0 0 0 0 0 1 syscall6
 ```
 
-The program adds 21 to itself and exits with status 42. We'll
-teach Forth enough words to compile C. Give it this one line and
-it will produce an executable that also exits with status 42.
+The sum becomes the program's **exit status**, the number the
+shell gets back. We'll teach Forth enough words to compile C.
+Give it this one line and it will produce an executable that
+also exits with status 42.
 
 ```c
 int main(void) { return 42; }
@@ -27,29 +32,32 @@ another compiler, TinyCC.
 ## The whole bootstrap on one page
 
 A **bootstrap** builds each tool with the tools already at hand.
-Follow the boot that starts in Forth. As you read down the table,
-ask **what can we run now?**
+On the **direct boot**, Forth builds its own kernel. As you read
+down the table, ask **what can we run now?**
 
 | What runs | What it gives us |
 |---|---|
 | [Boot sector](tinycc.md#what-starts-the-machine) | The first 512 bytes read Forth text and compile new words into machine code. |
-| [Forth words](compiler-loop.md) | Enough operations to load the library, including words to multiply and look up names. |
-| [Forth library](library.md) | Words to choose between instructions, work with arrays and read files. |
-| Assembler written in Forth | A kernel, the part of the operating system that runs programs and handles system calls. |
+| [Forth definitions](compiler-loop.md) | The remaining words the library needs. We can define `syscall6` now and use it once the kernel runs. |
+| [Forth library](library.md) | Words for branches and arrays. Input still comes from memory until the kernel can open files. |
+| [Assembler written in Forth](tinycc.md#one-word-on-both-sides-of-the-kernel) | A kernel that can run programs and call back into Forth. |
 | [C compiler written in Forth](load.md) | A command runner, the tools to prepare the C sources and the first working TinyCC. |
 | [TinyCC](tinycc.md#compare-the-right-files) | Successive builds of TinyCC itself. At `tcc-boot1` we can match a compiler built by another route. |
 
-The **dictionary** pairs each word's name with its code. One
-word we'll follow, `cell[]`, helps assemble the kernel. After the
-kernel starts, the C compiler calls that same word to calculate
-where to store the address of a function.
+The **dictionary** pairs each word's name with its code. On the
+direct boot it stays in memory. One word we'll follow, `cell[]`,
+helps assemble the kernel. After the kernel starts, the C compiler
+calls that same word to find the next slot in a table.
 
-For the exercises we'll start with Linux already running. We'll
-use the 854-byte seed from the project's default boot. It's an
-i386 executable for 32-bit x86, with all 21 words the library
-needs. This lets us try a file, change a word and try again
-without rebooting. The last chapter follows the dictionary from
-the boot sector into the compiler and compares the two boots.
+The 854-byte seed we run on Linux is a separate program for
+32-bit x86 (i386). It supplies all 21 words the library needs.
+The direct boot starts with eleven and reads definitions for
+the rest from disk. It never loads the 854-byte program.
+
+Both versions of Forth use 64-bit values and the same rules for
+calling words. That lets us use the same library and C compiler
+source in both. On Linux we can change a word and try it again
+without rebooting.
 
 If you can read a short C function, you can follow along. We'll
 learn Forth and i386 as we go. You can leave the full source
@@ -59,21 +67,38 @@ listings closed.
 
 Use x86-64 Linux with Git, Bash and coreutils. If you're reading
 the offline ZIP, follow `README.txt` inside it to get the matching
-book checkout. From the root of that checkout, fetch the pinned
-sources and the assembler for the exercises.
+book checkout. From the root of that checkout, fetch the sources
+for this edition.
 
 ```sh
 git submodule update --init forth-bootstrap
 cd forth-bootstrap
-git submodule update --init vendor/stage0-posix
-git -C vendor/stage0-posix submodule update --init bootstrap-seeds
 ```
 
-Stay in `forth-bootstrap/` for the exercises. The assembler reads
-**hex0**, pairs of hexadecimal digits with comments, and writes the
-bytes they describe.
+<details>
+<summary>Try the direct boot now</summary>
+
+With Python 3, GNU binutils for x86 and `qemu-system-x86_64` with
+SeaBIOS, you can boot a small example. Allow 4 GiB for the guest.
 
 ```sh
+python3 boot/build.py --run
+```
+
+The kernel runs `/answer.fth` twice. Look for **42** and then
+**44** on the console. How can the same file print a different
+answer the second time? The last chapter shows
+[what survives the first call](tinycc.md#what-survives-a-second-call).
+
+</details>
+
+Stay in `forth-bootstrap/` for the Linux exercises. Fetch the
+assembler, which reads **hex0** (pairs of hexadecimal digits with
+comments) and writes the bytes they describe.
+
+```sh
+git submodule update --init vendor/stage0-posix
+git -C vendor/stage0-posix submodule update --init bootstrap-seeds
 ./seed/build.sh
 sha256sum -c tests/pins/seed.sha256
 ```
@@ -109,8 +134,10 @@ top, which we write on the right.
 | `0 0 0 0 0 1` | `42 0 0 0 0 0 1` | We supplied five unused arguments and a call number. |
 | `syscall6` | Process exits | Linux i386 system call 1 used the first argument as the exit status. |
 
-The zeros matter to `syscall6`. It always takes six arguments followed
-by a call number, even when the kernel uses only one argument.
+Count the six arguments from left to right. The `42` is argument 1.
+The zeros fill slots 2 through 6. The `1` on top selects the exit
+call. `syscall6` takes all seven values even though exit uses only
+the first argument.
 
 Change one `21` to `22`. Predict the status before you run it.
 

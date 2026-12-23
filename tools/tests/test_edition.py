@@ -28,11 +28,33 @@ class SourceContract(unittest.TestCase):
         self.layers = ["forth/020-cc-arena.fth", "cc/030-cc-io.fth"]
         self.files = {name: b"example\n" for name in
                       [edition.SEED, edition.LIBRARY, *self.layers, *edition.JOBS, *edition.BOOT]}
+        self.files[edition.IMAGE] = bytes(510) + b"\x55\xaa"
         self.files[edition.LAYERS] = "".join(f"include {p}\n" for p in self.layers).encode()
         for path, data in self.files.items():
             target = self.src / path
             target.parent.mkdir(exist_ok=True, parents=True)
             target.write_bytes(data)
+        digest = hashlib.sha256(self.files[edition.IMAGE]).hexdigest()
+        (self.src / "boot/pins.sha256").write_text(digest + "  sector.bin\n")
+
+    def test_sector_listing_preserves_source_and_checks_addresses(self):
+        rows = [body for _, tag, body in edition.fences(edition.published_files())
+                if tag == ["text", "file=boot/sector.s"]]
+        self.assertEqual(len(rows), 1)
+        listing = rows[0]
+        src, binary = edition.sector_listing(listing)
+        windows, same = edition.sector_listing(listing.replace("\n", "\r\n"))
+        self.assertEqual(windows, src.replace("\n", "\r\n"))
+        self.assertEqual(same, binary)
+        for damaged in (listing.replace("7C00  FA", "7C01  FA", 1),
+                        listing.replace("7DFE  55 AA", "7DFE  AA 55", 1)):
+            with self.assertRaises(ValueError):
+                edition.sector_listing(damaged)
+
+    def test_edited_sector_must_match_the_pin(self):
+        self.files[edition.IMAGE] = b"X" + self.files[edition.IMAGE][1:]
+        with self.assertRaisesRegex(ValueError, "boot/pins"):
+            self.verify()
 
     def verify(self):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -168,6 +190,35 @@ class BuildComparison(unittest.TestCase):
                 self.assertGreaterEqual(int(first), 1)
                 self.assertLessEqual(int(last), len(lines))
                 self.assertEqual(body, "".join(lines[int(first) - 1:int(last)]), name)
+
+    def test_first_twice_compiled_by_the_boot_sector(self):
+        sector = edition.tangle(edition.fences(edition.published_files()))[edition.IMAGE]
+        chapter = (edition.BOOK / "tinycc.md").read_text()
+        rows = re.findall(r"^(30[0-9a-f]{3})  ([0-9a-f]{2}(?: [0-9a-f]{2})*)  +\S", chapter, re.M)
+        addresses = [int(address, 16) for address, _ in rows]
+        parts = [bytes.fromhex(raw) for _, raw in rows]
+        self.assertEqual(addresses, [0x30000, 0x30004, 0x3000b, 0x30012, 0x30019])
+        self.assertEqual(list(map(len, parts)), [4, 7, 7, 7, 3])
+        link, header, dup, add, ret = parts
+        self.assertEqual(header, b"\x00\x05twice")
+        self.assertEqual(ret, b"\xc2\x04\x00")  # RET 4
+
+        base = 0x7c00
+        latest = sector.index(b"\x66\xc7\x46\x08") + 4  # MOV word [ESI+8], imm16
+        tag = int.from_bytes(link, "little") - base
+        self.assertEqual(base + tag, int.from_bytes(sector[latest:latest + 2], "little"))
+        self.assertEqual(sector[tag + 1:tag + 3], b"\x01:")
+        targets = {}
+        while True:
+            end = tag + 2 + sector[tag + 1]
+            targets[sector[tag + 2:end]] = base + end
+            distance = sector[tag] >> 1
+            if not distance:
+                break
+            tag -= distance
+        for code, after, word in [(dup, addresses[3], b"dup"), (add, addresses[4], b"+")]:
+            self.assertEqual(code[:3], b"\x6a\x00\xe8")
+            self.assertEqual(after + int.from_bytes(code[3:], "little", signed=True), targets[word])
 
     def test_register_example_uses_the_pinned_forth_words(self):
         chapter = (edition.BOOK / "tinycc.md").read_text()

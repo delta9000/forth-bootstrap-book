@@ -153,6 +153,7 @@ main details > :last-child { margin-bottom: 0.6rem; }
 .trace-controls button:hover { background: var(--book-panel); }
 .trace-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media screen {
+    main pre > code.language-text { white-space: pre; overflow-x: auto; }
     .trace-pending td:not(:first-child) { visibility: hidden; }
     .trace-current td:first-child { box-shadow: inset 3px 0 var(--links); }
 }
@@ -184,12 +185,22 @@ main details > :last-child { margin-bottom: 0.6rem; }
 }
 @media print {
     :root { --fg: #111; --bg: white; --links: #111; --book-rule: #ccc; --book-panel: #f5f5f5; --book-muted: #444; }
+    /* The printer supplies the page margins. Leave room for wide listings. */
+    .page { padding-inline: 0; }
     main { font-size: 10.5pt; line-height: 1.45; }
     main > h1 { font-size: 28pt; max-width: none; }
     main h2 { font-size: 18pt; }
     main h3 { font-size: 13pt; }
     main :not(pre) > code { background: transparent !important; color: #111 !important; }
     main pre code { font-size: 8pt; white-space: pre-wrap; overflow-wrap: anywhere; }
+    main pre > code.language-text {
+        overflow: visible;
+        break-inside: auto;
+        color: #111 !important;
+        background: white !important;
+    }
+    /* Keep the address, bytes and instruction together on standard paper. */
+    main pre > code[class~="file=boot/sector.s"] { font-size: 7pt; padding-inline: 0.5rem; }
     main pre, main table { break-inside: auto; }
     main h2, main h3, .book-listing-label { break-after: avoid; }
     .book-tools { display: none; }

@@ -25,7 +25,11 @@ if [[ -z ${FORTH_BOOTSTRAP:-} ]]; then
 fi
 command -v node >/dev/null || { echo "check: Node.js required" >&2; exit 1; }
 python3 -m unittest discover -s tools/tests
-tools/tangle.sh verify --strict
+if [[ $# -eq 0 ]]; then
+    tools/tangle.sh verify --strict --assemble
+else
+    tools/tangle.sh verify --strict
+fi
 python3 tools/check-links.py
 if [[ $# -eq 0 ]]; then
     (

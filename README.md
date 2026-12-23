@@ -66,16 +66,22 @@ replays live-bootstrap or boots a kernel.
 - `tools/tangle.sh status` lists the checked files. `tools/tangle.sh
   extract DIR` reconstructs them from the chapters in `book/SUMMARY.md`
   order. Use a fresh destination. The seed uses named chunks so it can be
-  taught out of file order. All other files concatenate their `file=`
-  listings. Every byte, including comments and line endings, must match.
+  taught out of file order. The [boot sector](book/tinycc.md#what-can-one-sector-do)
+  has separate columns for linked bytes and assembly source. Extraction
+  writes both `boot/sector.bin` and `boot/sector.s`. The static check
+  validates the addresses, signature and digest. The full check also
+  reassembles the listing and compares every row. To regenerate it, run
+  `python3 tools/sector.py forth-bootstrap`. Other source files concatenate
+  their `file=` listings. Even comments and line endings must match.
   A short `excerpt=` block must repeat the exact lines named in its
   caption. For example, `lines=355-368` includes both endpoints,
   counting from one. Excerpts contribute no bytes to the file.
 - `forth/layers.fth` supplies the compiler inventory. The check also
   accounts for every numbered source in `seed/`, `forth/` and `cc/`,
   the load list itself, the three compiler jobs and their two drivers.
-  The last chapter also reconstructs `boot/resume.fth` and
-  `boot/answer.fth`. A regression test compares the register example
+  The last chapter also reconstructs the boot sector, its primitives,
+  the reader, the code that resumes Forth and the two-call demo.
+  A regression test compares the register example
   with the assembler and library definitions in the pinned checkout.
 - A fence marked `example=seed` or `example=library` runs as a named
   file. For `example=compiler` the checker compiles C, then runs the

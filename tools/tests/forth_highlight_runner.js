@@ -17,6 +17,7 @@ class Node {
         this.scrollWidth = 10;
         this.clientWidth = 10;
         this.classList = {
+            [Symbol.iterator]: () => this.className.split(/\s+/)[Symbol.iterator](),
             add: (...names) => { this.className = [...new Set([...this.className.split(/\s+/).filter(Boolean), ...names])].join(" "); },
             contains: name => this.className.split(/\s+/).includes(name),
             remove: name => { this.className = this.className.split(/\s+/).filter(n => n !== name).join(" "); }
@@ -50,8 +51,9 @@ const document = {
     createDocumentFragment: () => new Node("#fragment", document),
     querySelectorAll: selector => {
         if (selector === "code") return elements;
-        if (selector !== "pre > code.language-forth") throw Error("Unexpected selector: " + selector);
-        return elements.filter(n => n.parentElement.nodeName === "PRE" && n.classList.contains("language-forth"));
+        if (selector !== "pre > code.language-forth, pre > code.language-text") throw Error("Unexpected selector: " + selector);
+        return elements.filter(n => n.parentElement.nodeName === "PRE" &&
+            (n.classList.contains("language-forth") || n.classList.contains("language-text")));
     }
 };
 for (const input of request.blocks || []) {
@@ -91,7 +93,7 @@ vm.runInNewContext(fs.readFileSync(request.script, "utf8"), {
 const first = elements.map(n => n.innerHTML);
 api.highlightAll(document);
 const after = elements.map((n, i) => ({
-    text: n.textContent, html: n.innerHTML, classes: n.className, attrs: n.attrs,
+    text: n.textContent, html: n.innerHTML, classes: n.className, attrs: {...n.attrs},
     unchanged: before[i].html === n.innerHTML && before[i].classes === n.className,
     idempotent: first[i] === n.innerHTML,
     spans: n.children.filter(x => x.nodeName === "SPAN").map(x => ({kind: x.className, text: x.textContent}))

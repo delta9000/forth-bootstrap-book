@@ -2,6 +2,7 @@
 import argparse
 from collections import defaultdict
 import difflib
+from hashlib import sha256
 import os
 from pathlib import Path
 import re
@@ -13,7 +14,9 @@ SOURCE = Path(os.environ.get("FORTH_BOOTSTRAP", ROOT / "forth-bootstrap")).resol
 SEED = "seed/000-seed.hex0"
 LIBRARY = "forth/010-lib.fth"
 LAYERS = "forth/layers.fth"
-BOOT = ("boot/resume.fth", "boot/answer.fth")
+SECTOR = "boot/sector.s"
+IMAGE = "boot/sector.bin"
+BOOT = (SECTOR, "boot/primitives.fth", "boot/reader.fth", "boot/resume.fth", "boot/answer.fth")
 JOBS = ("tests/cc/job.fth", "tinycc/tool-compile.fth",
         "tinycc/jobs/build-kaem.fth", "tinycc/jobs/tcc-first.fth", "tinycc/tcc-compile.fth")
 
@@ -48,13 +51,43 @@ def fences(pages):
                 yield where, info, "".join(body)
 
 
-def tangle(blocks):
+def sector_listing(body):
+    """Read the address and byte columns separately from the source at column 32."""
+    image = bytearray()
+    code = []
+    for number, raw in enumerate(body.splitlines(keepends=True), 1):
+        row = raw.rstrip("\r\n")
+        code.append(raw[31:] if row else raw)
+        if not row or row.startswith(" " * 31):
+            continue
+        octets = row[6:29].rstrip()
+        if (not re.fullmatch(r"[0-9A-F]{2}( [0-9A-F]{2}){0,7}", octets)
+                or row[:31] != f"{0x7C00 + len(image):04X}  {octets:<23}  "):
+            raise ValueError(f"bad sector address or bytes on listing line {number}")
+        image.extend(bytes.fromhex(octets))
+    if len(image) != 512 or image[-2:] != b"\x55\xaa":
+        raise ValueError("sector listing needs 512 bytes ending in 55 AA")
+    return "".join(code), bytes(image)
+
+
+def tangle(blocks, assemble=False):
     files = defaultdict(list)
     chunks = {}
     excerpts = []
+    image = None
     for where, info, body in blocks:
         language, tag, *rest = info
         key, _, name = tag.partition("=")
+        if info == ["text", f"file={SECTOR}"]:
+            if image is not None:
+                raise ValueError(f"{where}: repeated sector listing")
+            code, image = sector_listing(body)
+            if assemble:
+                from sector import render
+                if body != render(SOURCE):
+                    raise ValueError(f"{where}: sector listing differs from GNU as and ld")
+            files[SECTOR].append(code)
+            continue
         if key == "example":
             continue
         if key == "excerpt" and language == "forth" and name.endswith(".fth"):
@@ -92,7 +125,10 @@ def tangle(blocks):
         lines = result.get(name, "").splitlines(keepends=True)
         if not body.strip() or last > len(lines) or body != "".join(lines[first - 1:last]):
             raise ValueError(f"{where}: excerpt must match {name} lines {first}-{last}")
-    return {name: text.encode() for name, text in result.items()}
+    extracted = {name: text.encode() for name, text in result.items()}
+    if image is not None:
+        extracted[IMAGE] = image
+    return extracted
 
 
 def inventory(source):
@@ -111,7 +147,7 @@ def inventory(source):
     if sorted([SEED, LIBRARY, *layers]) != numbered or layers != sorted(
             layers, key=lambda path: Path(path).name):
         raise ValueError(f"{LAYERS} must include all numbered layers once in numeric order")
-    return [SEED, LIBRARY, *layers, LAYERS, *JOBS, *BOOT]
+    return [SEED, LIBRARY, *layers, LAYERS, *JOBS, *BOOT, IMAGE]
 
 
 def verify(files, source, status=False):
@@ -122,6 +158,13 @@ def verify(files, source, status=False):
     wrong = []
     for name in required:
         actual = files[name]
+        if name == IMAGE:
+            pins = (source / "boot/pins.sha256").read_text().splitlines()
+            if f"{sha256(actual).hexdigest()}  sector.bin" not in pins:
+                raise ValueError("published boot sector differs from boot/pins.sha256")
+            if status:
+                print(f"{name:36} {len(actual):6} bytes (pinned)")
+            continue
         expected = (source / name).read_bytes()
         if actual != expected:
             wrong.append(name)
@@ -140,11 +183,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("extract").add_argument("out", type=Path)
-    actions.add_parser("verify").add_argument("--strict", action="store_true",
-                                             help="compatibility flag, verification is always strict")
+    check = actions.add_parser("verify")
+    check.add_argument("--strict", action="store_true", help="verification is always strict")
+    check.add_argument("--assemble", action="store_true", help="check sector rows with GNU binutils")
     actions.add_parser("status")
     args = parser.parse_args()
-    files = tangle(fences(published_files()))
+    files = tangle(fences(published_files()), args.action == "verify" and args.assemble)
     if args.action == "extract":
         for name, body in files.items():
             dest = args.out / name

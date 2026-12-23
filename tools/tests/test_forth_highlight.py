@@ -159,18 +159,43 @@ class ForthHighlightTests(unittest.TestCase):
 
     def test_keyboard_scrolling_is_only_added_when_needed(self):
         result = run_highlighter(blocks=[{"text": ": wide ;", "overflow": True}, {"text": ": short ;"}], resize=True)
-        # Resizing back to no overflow removes the extra tab stop and label.
-        self.assertEqual(result["resizedAttrs"], [{}, {}])
-        overflow = run_highlighter(blocks=[{"text": ": wide ;", "overflow": True}])["blocks"][0]
+        overflow, short = result["blocks"]
         self.assertEqual(overflow["attrs"]["tabindex"], "0")
         self.assertEqual(overflow["attrs"]["role"], "region")
+        self.assertEqual(overflow["attrs"]["aria-label"], "Forth listing, scroll horizontally")
+        self.assertEqual(short["attrs"], {})
+        # Resizing back to no overflow removes the extra tab stop and label.
+        self.assertEqual(result["resizedAttrs"], [{}, {}])
+
+    def test_sector_listing_scrolls_without_highlighting_or_changing_addresses(self):
+        page = (ROOT / "book/tinycc.md").read_text()
+        source, = re.findall(r"^```text file=boot/sector\.s\n(.*?)^```\s*$", page, re.M | re.S)
+        result = run_highlighter(blocks=[{
+            "text": source, "classes": "language-text file=boot/sector.s hljs", "overflow": True,
+        }], resize=True)
+        block, = result["blocks"]
+        self.assertEqual(block["text"], source)
+        self.assertTrue(block["unchanged"])
+        self.assertEqual(block["attrs"], {
+            "tabindex": "0", "role": "region",
+            "aria-label": "boot/sector.s listing, scroll horizontally",
+        })
+        self.assertEqual(result["resizedAttrs"], [{}])
 
     def test_revealed_or_sidebar_resized_listings_gain_keyboard_access(self):
         result = run_highlighter(blocks=[{"text": ": newly-visible ;"},
-                                        {"text": "int x;", "classes": "language-c"}], reveal=True)
+                                        {"text": "int x;", "classes": "language-c"},
+                                        {"text": "7C00  FA  cli", "classes": "language-text"},
+                                        {"text": "inline", "classes": "language-text", "pre": False}], reveal=True)
         self.assertEqual(result["resizedAttrs"][0]["tabindex"], "0")
         self.assertEqual(result["resizedAttrs"][0]["role"], "region")
         self.assertEqual(result["resizedAttrs"][1], {})
+        self.assertEqual(result["blocks"][2]["attrs"], {})
+        self.assertEqual(result["resizedAttrs"][2], {
+            "tabindex": "0", "role": "region",
+            "aria-label": "Text listing, scroll horizontally",
+        })
+        self.assertEqual(result["resizedAttrs"][3], {})
 
     def test_every_real_forth_fence_preserves_all_characters(self):
         listings = []

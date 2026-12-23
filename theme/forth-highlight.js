@@ -132,18 +132,23 @@
         code.classList.add("hljs", "forth-highlighted");
     }
 
-    // mdBook's additional-js files run after book.js. Only tagged Forth fences
-    // are touched; C, shell, inline code, and the bundled highlighter stay intact.
+    // Only Forth fences get syntax spans. Plain text (including the linked
+    // sector listing) shares the scrolling behavior but keeps its original DOM.
     function highlightAll(root) {
-        const codes = root.querySelectorAll("pre > code.language-forth");
-        codes.forEach(highlight);
+        const codes = root.querySelectorAll("pre > code.language-forth, pre > code.language-text");
+        codes.forEach(code => {
+            if (code.classList.contains("language-forth")) highlight(code);
+        });
         // Keep alignment on narrow screens, with keyboard access only for
         // listings that actually overflow. Print uses soft wrapping instead.
         const updateCode = code => {
             if (code.scrollWidth > code.clientWidth) {
+                const source = Array.from(code.classList).find(name => name.startsWith("file="));
+                const language = code.classList.contains("language-forth") ? "Forth" : "Text";
+                const name = source ? source.slice(5) : language;
                 code.setAttribute("tabindex", "0");
                 code.setAttribute("role", "region");
-                code.setAttribute("aria-label", "Forth listing, scroll horizontally");
+                code.setAttribute("aria-label", `${name} listing, scroll horizontally`);
             } else {
                 code.removeAttribute("tabindex");
                 code.removeAttribute("role");
