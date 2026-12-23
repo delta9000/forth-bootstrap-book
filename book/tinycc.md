@@ -221,17 +221,75 @@ of [our map](start.md#the-whole-bootstrap-on-one-page). The host
 assembles one executable for the disk, the 512-byte boot sector
 of **builder-hex0**.
 
-1. The boot sector assembles the rest of the kernel from hex0 text.
-   The kernel assembles the Forth seed and a small command runner,
-   `kaem-optional-seed`.
-2. The runner starts the seed with the Forth library and a job.
-   The job loads the C compiler and builds `kaem` from C. This
-   new command runner takes over.
-3. `kaem` starts the seed repeatedly to build eleven tools. The tools
-   check, unpack and prepare the three source archives on the disk.
-4. The seed runs the TinyCC job on the prepared sources
-   (`tcc-0.9.26-1147-gee75a10c` and the library). This gives us
-   the first TinyCC, `/usr/bin/tcc-mes`.
+The boot sector assembles the rest of the kernel from hex0 text.
+The kernel then reads three commands from the disk.
+
+```text
+hex0 /seed/000-seed.hex0 /seed-forth
+/seed-forth /boot/start.fth
+/x86/bin/kaem --verbose
+```
+
+Who writes the program on the third line? The first command,
+`hex0`, is part of the kernel. It reads two paths and assembles
+the Forth seed. When the shell starts a program, it can pass
+only **one argument**. So the second command gives the seed one
+file containing both the library and its first job.
+
+That job loads the C compiler and builds the command runner
+`kaem` from C. It writes `/x86/bin/kaem`, the program the shell
+can now run on the third line.
+
+<details>
+<summary>How one file gives the seed its first C job</summary>
+
+The disk writer puts a newline between the [library](library.md)
+and the job below. At the end of the library, `include-job` checks
+for argument 2. On the first run `2 arg` gives zero, so the reader
+continues into the job in the same file. The job names the C files
+in order and uses the [same driver](load.md#where-does-compilation-end)
+that wrote our program for 42.
+
+Now look at the start of a later command, run by `kaem`.
+
+```text
+/seed-forth /boot/start.fth /tinycc/jobs/tool.fth /x86/bin/catm …
+```
+
+This time `2 arg` points to `/tinycc/jobs/tool.fth`. The library
+opens that job. If it returns, `boot-only` sees the argument and
+exits before it can build `kaem` again.
+
+```forth file=tinycc/jobs/build-kaem.fth
+\ tinycc/jobs/build-kaem.fth -- compile kaem on the first seed run.
+\ The disk writer appends this job to forth/010-lib.fth.  The shell
+\ passes only that file.  Later runs pass a second argument, the job
+\ the library has just read, and must stop here if that job returns.
+: boot-only  2 arg if, bye then, ; boot-only
+include forth/layers.fth
+
+\ boot-string ( "text" -- zaddr )  Keep the next token with its NUL.
+: boot-string  here s, 0 c, ;
+boot-string /x86/bin/kaem constant tool-output
+
+\ Read the same unit as tinycc/build-tools.sh.  The last file gives
+\ the directory for quoted includes.
+boot-string tinycc/m2libc-native.c cc-input-file
+boot-string tinycc/m2libc-kaem.c cc-input-file
+boot-string vendor/mescc-tools/Kaem/variable.c cc-input-file
+boot-string vendor/mescc-tools/Kaem/kaem_globals.c cc-input-file
+boot-string vendor/mescc-tools/Kaem/kaem.c
+dup cc-input-file dup zlen cc-prep-source-name
+include tinycc/tool-compile.fth
+```
+
+</details>
+
+By default `kaem` reads `kaem.run` in its current directory, here
+`/`. The script starts the seed repeatedly to build eleven tools. Those tools check, unpack and prepare the three source
+archives. The seed then runs the TinyCC job on the prepared sources
+(`tcc-0.9.26-1147-gee75a10c` and the library). This gives us
+the first TinyCC, `/usr/bin/tcc-mes`.
 
 ## Compare the right files
 
@@ -281,9 +339,13 @@ the reference for each check?
   `tests/pins/tinycc.sha256`. A change to `tcc-boot0` fails the
   check even if the final `tcc` still matches.
 - The last two compilers and six installed library files must match
-  live-bootstrap's `tcc-0.9.26.x86.checksums`. Of the 33 files the
+  live-bootstrap's `tcc-0.9.26.x86.checksums`. Of the 32 files the
   host reads back from the boot, only these eight are checked
   against those published digests.
+- The guest also sends back `/seed-forth`. The host compares it
+  with the [seed we assembled at the start](start.md#try-the-first-file).
+  That checks whether two different hex0 assemblers turned the
+  same text into the same 950 bytes.
 
 Suppose `tcc-boot1` already has the digest of the final `tcc`,
 and the final `tcc` still matches. Does the check pass?
@@ -337,7 +399,7 @@ I386_RUNNER=qemu-i386 QEMU_ACCEL=tcg tests/tinycc/one-boot-check.sh
 
 The first setting runs i386 programs that prepare the disk on the
 host. The second runs the guest in software. Either way, look for
-`one-boot-check: OK, 33 files`. Adding `--probe` checks prerequisites
+`one-boot-check: OK, 32 files`. Adding `--probe` checks prerequisites
 without doing the build.
 
 </details>
@@ -357,8 +419,8 @@ writes. Which step first compiles C? When does TinyCC take over?
 <summary>Check your sketch</summary>
 
 The boot sector assembles the kernel. The kernel assembles the
-Forth seed and the first command runner. The seed loads the Forth
-definitions of the C compiler. Its first C job builds `kaem`.
+Forth seed. The seed loads the Forth definitions of the C compiler.
+Its first C job builds the command runner `kaem`.
 Under `kaem` the seed builds the tools that prepare the sources,
 then builds `tcc-mes`. Now TinyCC takes over. `tcc-mes` builds
 `tcc-boot0`, which builds `tcc-boot1`.
@@ -369,7 +431,7 @@ The seed loads and runs those definitions in the same process.
 
 </details>
 
-We began by asking a 1,020-byte seed to add 21 and 21. That same
+We began by asking a 950-byte seed to add 21 and 21. That same
 seed ran the Forth words that wrote the instructions for
 `return 42;` and built our first TinyCC. Two builds later, the
 digest of our `tcc-boot1` matches the one live-bootstrap published.

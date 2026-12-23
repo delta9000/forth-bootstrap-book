@@ -447,7 +447,7 @@ old-find c@ die
 Expect `Hi`. The last line reads the first byte at the saved
 address. The status is 233 (hex `E9`), the first byte of the
 jump. Remove the `include` line. The output stays `Hi` but the
-status becomes 86 (hex `56`), the original `push esi`.
+status becomes 147 (hex `93`), the original `xchg eax, ebx`.
 
 </details>
 

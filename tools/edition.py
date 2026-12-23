@@ -14,7 +14,7 @@ SEED = "seed/000-seed.hex0"
 LIBRARY = "forth/010-lib.fth"
 LAYERS = "forth/layers.fth"
 JOBS = ("tests/cc/job.fth", "tinycc/tool-compile.fth",
-        "tinycc/jobs/tcc-first.fth", "tinycc/tcc-compile.fth")
+        "tinycc/jobs/build-kaem.fth", "tinycc/jobs/tcc-first.fth", "tinycc/tcc-compile.fth")
 
 
 def published_files(book=BOOK):

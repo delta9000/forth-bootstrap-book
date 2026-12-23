@@ -103,9 +103,13 @@ class SourceContract(unittest.TestCase):
 
 
 class BuildComparison(unittest.TestCase):
-    def test_seed_size_and_pin_from_the_published_hex(self):
+    @staticmethod
+    def seed_image():
         source = edition.tangle(edition.fences(edition.published_files()))[edition.SEED]
-        image = bytes.fromhex(re.sub(r"[;#].*", "", source.decode("ascii")))
+        return bytes.fromhex(re.sub(r"[;#].*", "", source.decode("ascii")))
+
+    def test_seed_size_and_pin_from_the_published_hex(self):
+        image = self.seed_image()
         size = len(image)
         self.assertEqual(int.from_bytes(image[68:72], "little"), size)  # p_filesz
         pin = (edition.SOURCE / "tests/pins/seed.sha256").read_text().split()
@@ -114,6 +118,30 @@ class BuildComparison(unittest.TestCase):
             self.assertIn(f"{size:,}-byte" if name != "book/seed.md" else f"{size:,} bytes",
                           (edition.ROOT / name).read_text(), name)
         self.assertIn(f"`{size} bytes`", (edition.BOOK / "start.md").read_text())
+
+    def test_twice_calls_the_dup_in_this_seed(self):
+        image = self.seed_image()
+        base = int.from_bytes(image[60:64], "little")  # p_vaddr
+        header = bytes(5) + b"\x03dup"  # last link, flags, count, name
+        address = base + image.index(header)
+        xt = address + len(header)
+        reader = (edition.BOOK / "reader.md").read_text()
+        self.assertIn(f"0x{address:08X} + 6 + 3 = 0x{xt:08X}", reader)
+
+        chapter = (edition.BOOK / "compiler-loop.md").read_text()
+        target = int(re.search(r"^code address of dup +(0x\w+)", chapter, re.M)[1], 16)
+        code = bytes.fromhex(re.search(r"^first seven bytes +(.+)$", chapter, re.M)[1])
+        self.assertEqual(code[:3], b"\x6a\x00\xe8")
+        after = 0x0805A000 + 6 + len("twice") + 7
+        self.assertEqual(xt, target)
+        self.assertEqual(after + int.from_bytes(code[3:], "little", signed=True), xt)
+
+    def test_original_find_byte_before_the_library_redirect(self):
+        image = self.seed_image()
+        marker = b"\x00\x04find"  # flags and counted name
+        first = image[image.index(marker) + len(marker)]
+        arena = (edition.BOOK / "arena.md").read_text()
+        self.assertIn(f"status becomes {first} (hex `{first:02X}`)", arena)
 
     def test_source_ranges_follow_the_pinned_files(self):
         sections = re.compile(

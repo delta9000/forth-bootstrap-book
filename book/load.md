@@ -86,7 +86,7 @@ from argument 3 and the C source path from argument 4, counting
 `./seed-forth` as zero. It loads the compiler definitions and calls
 the **driver**, the Forth code that puts the steps in order.
 
-```forth excerpt=tinycc/tool-compile.fth lines=32-36
+```forth excerpt=tinycc/tool-compile.fth lines=29-33
 : tool-main
   cc-load-files cc-preprocess cc-out-init cc-globals-init
   cc-emit-elf-header cc-native-program cc-finalize-globals cc-finalize-elf
@@ -158,15 +158,12 @@ next write starts at the first unwritten byte.
 \ tinycc/tool-compile.fth -- the driver that compiles one program against
 \ M2libc: a source-preparation tool, kaem, or a test.
 \
-\ Loaded by the seed's job (tinycc/jobs/tool.fth, or
-\ tests/cc/job.fth for a test) after the compiler
-\ (forth/layers.fth) and after the job has defined tool-output, a
-\ word that pushes the output file's name with its NUL, has given the
-\ unit's name to cc-prep-source-name, so that quoted includes resolve
-\ beside it, and has listed the C files to read with cc-input-file.  Like
-\ tinycc/tcc-compile.fth, but with M2libc's include paths, and the
-\ output is written executable (0755), so that no chmod is needed before
-\ chmod itself is built.
+\ The caller is tinycc/jobs/tool.fth, tinycc/jobs/build-kaem.fth or
+\ tests/cc/job.fth.  Each loads forth/layers.fth, defines tool-output
+\ to return the NUL-terminated output path, gives the unit's name to
+\ cc-prep-source-name for quoted includes and lists the C inputs with
+\ cc-input-file.  This driver uses M2libc's include paths and writes
+\ an executable (0755) so the first tools can run before we have chmod.
 [lit] 8388608 cc-arena-map
 create tool-include s, vendor/stage0-posix/M2libc
 tool-include [lit] 26 cc-prep-add-include
