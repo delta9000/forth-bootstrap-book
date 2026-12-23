@@ -194,7 +194,7 @@ class BuildComparison(unittest.TestCase):
 
     def test_first_twice_compiled_by_the_boot_sector(self):
         sector = edition.tangle(edition.fences(edition.published_files()))[edition.IMAGE]
-        chapter = (edition.BOOK / "tinycc.md").read_text()
+        chapter = (edition.BOOK / "boot.md").read_text()
         rows = re.findall(r"^(30[0-9a-f]{3})  ([0-9a-f]{2}(?: [0-9a-f]{2})*)  +\S", chapter, re.M)
         addresses = [int(address, 16) for address, _ in rows]
         parts = [bytes.fromhex(raw) for _, raw in rows]
@@ -222,7 +222,7 @@ class BuildComparison(unittest.TestCase):
             self.assertEqual(after + int.from_bytes(code[3:], "little", signed=True), targets[word])
 
     def test_register_example_uses_the_pinned_forth_words(self):
-        chapter = (edition.BOOK / "tinycc.md").read_text()
+        chapter = (edition.BOOK / "boot.md").read_text()
         kernel = (edition.SOURCE / "boot/kernel.fth").read_text()
         self.assertIn("eax ebx mov,", kernel.splitlines())
         definitions = []

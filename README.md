@@ -6,7 +6,7 @@
 
 How can you build a C compiler when you have none? Start with the
 eleven Forth words that fit in a boot sector. One of them, `+`, can
-already add 21 to itself. We'll [find that same addition](book/tinycc.md#one-word-on-both-sides-of-the-kernel)
+already add 21 to itself. We'll [find that same addition](book/boot.md#one-word-on-both-sides-of-the-kernel)
 inside the assembler that builds a kernel and the compiler that
 builds TinyCC. Then we'll use TinyCC to compile `twice(21)` in C.
 
@@ -40,7 +40,7 @@ git -C forth-bootstrap/vendor/stage0-posix submodule update --init bootstrap-see
 ```
 
 Open [Two ways to get 42](book/start.md#try-the-first-file) to run
-the first program with the 854-byte Linux seed. The [direct boot](book/tinycc.md#what-starts-the-machine)
+the first program with the 854-byte Linux seed. The [direct boot](book/boot.md#what-starts-the-machine)
 uses the same library and compiler without loading that seed.
 The last chapter shows how to boot from Forth or from builder-hex0.
 Both use the Forth compiler to build TinyCC. We compare the results
@@ -69,7 +69,7 @@ replays live-bootstrap or boots a kernel.
 - `tools/tangle.sh status` lists the checked files. `tools/tangle.sh
   extract DIR` reconstructs them from the chapters in `book/SUMMARY.md`
   order. Use a fresh destination. The seed uses named chunks so it can be
-  taught out of file order. The [boot sector](book/tinycc.md#what-can-one-sector-do)
+  taught out of file order. The [boot sector](book/boot.md#what-can-one-sector-do)
   has separate columns for linked bytes and assembly source. Extraction
   writes both `boot/sector.bin` and `boot/sector.s`. The static check
   validates the addresses, signature and digest. The full check also
@@ -82,7 +82,7 @@ replays live-bootstrap or boots a kernel.
 - `forth/layers.fth` supplies the compiler inventory. The check also
   accounts for every numbered source in `seed/`, `forth/` and `cc/`,
   the load list itself, the three compiler jobs and their two drivers.
-  The last chapter also reconstructs the boot sector, its primitives,
+  The book also reconstructs the boot sector, its primitives,
   the reader, the code that resumes Forth and the two-call demo.
   A regression test compares the register example
   with the assembler and library definitions in the pinned checkout.

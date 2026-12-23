@@ -114,7 +114,7 @@ def required_cases(cases):
         (page + ".md", kind, "status")
         for kind, pages in (
             ("seed", ["start", "seed", "seed", "reader"] + ["compiler-loop"] * 5),
-            ("library", ["library", "library", "library", "control", "arena", "arena"]),
+            ("library", ["library"] * 3 + ["control"] * 4 + ["arena"] * 3),
             ("compiler", ["load", "cc-input", "cc-types", "cc-expressions", "cc-program", "tinycc"]),
         ) for page in pages
     )

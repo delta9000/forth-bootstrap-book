@@ -265,6 +265,17 @@ writes a call for later.
 \ an 8-byte cell, initialized to 0: a create whose data area is one cell.
 : variable  create 0 , ;
 
+\ bytes, ( a u -- )  copy u bytes from a to HERE, advancing HERE.
+: bytes,
+  begin, dup while,
+    over c@ c,  1- swap 1+ swap
+  repeat,
+  2drop ;
+
+\ s, ( "tok" -- )  copy the next token's bytes to HERE: `create name s, text`
+\ lays down the string "text" without a terminator or a length.
+: s,  token bytes, ;
+
 \ ===== Deferred words: defer / is =====
 \ A word can only call words that already exist, but two words that call
 \ each other (a statement parser and the if-statement parser inside it)
@@ -297,12 +308,12 @@ writes a call for later.
 \ compiles a number its own way.  interpret, below, is a second REPL
 \ that also reads negative and hex numbers, and compiles a number as the
 \ 18-byte push.  The token `interpret` after its definition hands over to it; it
-\ never returns, and at end of input it runs bye (exit 0), as the seed does.
+\ never returns. At end of input it checks for an unfinished definition.
 \ The library above it is the preamble it needs; the rest of the library,
 \ and every file loaded after it, is read by interpret.
 \
 \ It dispatches as the seed's REPL (seed/SPEC.md, section 9):
-\   read a token                            -> none left: bye
+\   read a token                            -> none left: check STATE and exit
 \   find it; found, IMMEDIATE or STATE = 0  -> execute
 \   found, otherwise                        -> a call to xt at HERE (call,)
 \ and then, tried only after find has failed, so 1+ and - stay words:
@@ -332,11 +343,6 @@ The seed defines `interpret` and runs it on the next line. That call
 never returns. The new loop reads the rest of the library and the job.
 It still tries names first. It also accepts negative decimal numbers
 and hex numbers prefixed with `$`.
-
-Inside a definition, `72`, `$48`, `[lit] 72` and `[char] H` all
-compile the same literal. The last two words read their own input.
-`[lit]` requires unsigned decimal digits. `[char]` takes the first
-byte of the next token.
 
 <details>
 <summary>Source for reading, recognizing numbers and dispatching words</summary>
@@ -397,9 +403,9 @@ variable np-base
 
 \ [lit] ( "n" -- n | )  IMMEDIATE.  The next token as an unsigned decimal
 \ number: pushed when interpreting, compiled as a literal in a definition.
-\ Any other token (-5, $41, a word's name, the end of input) is fatal, as
-\ an unknown word is.  The interpreter below reads numbers bare; [lit] is
-\ how every file loaded after this one has always spelt them.
+\ Any other token (-5, $41, dup, the end of input) is fatal, as
+\ an unknown word is.  Use [lit] to force a decimal literal even when a
+\ word has the same name. Bare numbers go through find first.
 : [lit]
   read-token 2dup 10 >digits if, nip nip state @ if, compile-literal then, exit, then,
   unknown ;
@@ -409,12 +415,20 @@ immediate
 \ find leaves the tag address in LAST_FOUND, the cell after HERE.
 : found-immediate?  latest 16 + @ c@ 1 and ;
 
+\ file-key supplies a newline between files, so a definition can continue
+\ in the including file. Only the end of the whole input requires STATE = 0.
+create missing-semicolon  s, missing bl c, char ; c, nl c,
+here missing-semicolon - constant missing-length
+: end-input
+  state @ if, 1 missing-semicolon missing-length write drop 2 die then,
+  bye ;
+
 \ interpret ( -- )  The loop.  execute stays in this word's own body: a word
 \ run from a helper that returned would find the helper's return address
 \ on top of the return stack, and an interpreted >r or r> would take it.
 : interpret
   begin,
-    read-token  dup 0= if, bye then,
+    read-token  dup 0= if, end-input then,
     2dup find
     dup if,
       nip nip
@@ -432,6 +446,56 @@ interpret
 ```
 
 </details>
+
+## Give the compiler a new word
+
+Let's write `glyph, H` in `choose` so we can see which letter each
+path selects. The word `char` reads the next token and pushes its
+first byte. Then `compile-literal` takes that value and writes the
+code to push it later.
+
+Who reads `H` in this first attempt? Save the job as `glyph.fth`
+and run `./seed-forth forth/010-lib.fth glyph.fth`.
+
+```forth example=library status=2 output=H?\n
+: glyph, char compile-literal ;
+: choose if, glyph, H else, glyph, i then, ;
+1 choose emit 0 choose emit nl emit
+```
+
+The interpreter writes a call to `glyph,` for later. That leaves
+`H` for the interpreter itself to look up. It finds no such word,
+prints `H?` and exits with status 2. Can you add one word to the
+first line to make `glyph,` run while we compile `choose`?
+
+<details>
+<summary>Hint about the newest definition</summary>
+
+The library word `immediate` marks the newest definition. On which
+side of `;` will the interpreter run it instead of compiling a call?
+
+</details>
+
+<details>
+<summary>Check the fix and follow the first letter</summary>
+
+```forth example=library status=0 output=Hi\n
+: glyph, char compile-literal ; immediate
+: choose if, glyph, H else, glyph, i then, ;
+1 choose emit 0 choose emit nl emit
+```
+
+`immediate` sets bit 0 in the newest word's tag. Now the interpreter
+runs `glyph,` while compiling `choose`. The word `char` consumes `H`
+and pushes 72. Then `compile-literal` writes the same 18-byte push
+of 72 at B+15. The interpreter picks up at `else,`. Run the revised
+job to get `Hi` and a newline.
+
+</details>
+
+The library calls this word `[char]`. In `choose`, `[char] H`, `72`,
+`$48` and `[lit] 72` all compile the same literal. Why keep `[lit]`?
+It reads unsigned decimal digits even if a word is named `72`.
 
 ## Where the bytes go
 
@@ -501,17 +565,6 @@ immediate
 \ allot ( n -- )  Bump HERE by n bytes (no initialization).
 \ Used after `create` to grow an array, or stand-alone for scratch buffers.
 : allot  here-addr @ + here-addr ! ;
-
-\ bytes, ( a u -- )  copy u bytes from a to HERE, advancing HERE.
-: bytes,
-  begin, dup while,
-    over c@ c,  1- swap 1+ swap
-  repeat,
-  2drop ;
-
-\ s, ( "tok" -- )  copy the next token's bytes to HERE: `create name s, text`
-\ lays down the string "text" without a terminator or a length.
-: s,  token bytes, ;
 
 \ ===== bytes-eq =====
 \ bytes-eq ( a1 a2 u -- f )  -1 if first u bytes at a1 match those at a2; 0 else.
@@ -658,6 +711,18 @@ Inside a job, `include` takes a path from the next token. Both
 `include-job` and `include` use `included` to save the current file
 descriptor and switch to the new file. At its end, `file-key` closes
 it, restores the saved descriptor and supplies a line feed.
+
+Can one file start a definition and another finish it? Yes. The
+line feed ends a token. Only the end of the whole input makes the
+library check whether we're still compiling. Try leaving off the
+`;` in this job.
+
+```forth example=library status=2 hex=6d697373696e67203b0a
+: twice dup +
+```
+
+The library prints `missing ;` and exits with status 2. The bare
+seed accepts the same unfinished file and exits with status 0.
 
 <details>
 <summary>Source for arguments, nested input and the job</summary>

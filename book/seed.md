@@ -289,9 +289,14 @@ stack, runs `>r r>` and returns. Let `R` be the address where our
 caller resumes. Each inner call saves a temporary address inside
 our word, `T` after the call to `>r` and `U` after the call to `r>`.
 
-Read each row with the top of each stack on the right. The bold
-cell is the value we're saving. A dash means no cells from this
-trace. Before each return, predict which instruction runs next.
+Each word needs its own return address on top of the return stack
+when it runs `ret 4`. So `>r` sets `T` aside in registers, pushes
+21 and puts `T` back. Its `ret 4` takes `T`, leaving 21 on top.
+
+Read each stack with the top on the right. Bold marks the saved
+value. A dash means no cells from this trace. Stop when the call
+to `r>` saves `U`. How can `r>` reach 21 and still return to `U`?
+Sketch both stacks just before its `ret 4`, then check the next row.
 
 <div class="stack-trace">
 
@@ -308,9 +313,9 @@ trace. Before each return, predict which instruction runs next.
 
 </div>
 
-Both words briefly set their own return address aside in registers
-and put it back on top. That leaves `R` untouched. Skip `r>` and
-our word's final `ret 4` tries to run code at address 21.
+The word `r>` sets `U` aside, moves 21 to the data stack and puts
+`U` back. Its `ret 4` leaves `R` on top. Skip `r>` and our word's
+final `ret 4` tries to run code at address 21.
 
 <details>
 <summary>Source for the return stack and fetching cells and bytes</summary>

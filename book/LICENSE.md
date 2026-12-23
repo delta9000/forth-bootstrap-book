@@ -12,8 +12,7 @@ in the book, including the listings quoted from
 [forth-bootstrap](https://github.com/delta9000/forth-bootstrap) (which is
 under the same license), and the book's checking tools.
 
-The kernel adaptation and x86 assembler vocabulary quoted in the
-last chapter draw on Richard Masters' [builder-hex0 stage 2](https://github.com/ironmeld/builder-hex0/blob/a2781242d19e6be891b453d8fa827137ab5db31a/builder-hex0-x86-stage2.hex0).
+The kernel adaptation and x86 assembler vocabulary in [The library survives the boot](boot.md) draw on Richard Masters' [builder-hex0 stage 2](https://github.com/ironmeld/builder-hex0/blob/a2781242d19e6be891b453d8fa827137ab5db31a/builder-hex0-x86-stage2.hex0).
 The MIT license below also covers that work.
 
 The repository's `LICENSE` and `LICENSE-CC-BY-4.0` files hold the full

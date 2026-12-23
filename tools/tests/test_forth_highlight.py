@@ -168,7 +168,7 @@ class ForthHighlightTests(unittest.TestCase):
         self.assertEqual(result["resizedAttrs"], [{}, {}])
 
     def test_sector_listing_scrolls_without_highlighting_or_changing_addresses(self):
-        page = (ROOT / "book/tinycc.md").read_text()
+        page = (ROOT / "book/boot.md").read_text()
         source, = re.findall(r"^```text file=boot/sector\.s\n(.*?)^```\s*$", page, re.M | re.S)
         result = run_highlighter(blocks=[{
             "text": source, "classes": "language-text file=boot/sector.s hljs", "overflow": True,

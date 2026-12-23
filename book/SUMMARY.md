@@ -13,6 +13,7 @@
 - [Writing a word into the dictionary](library.md)
 - [Branches and the outer interpreter](control.md)
 - [Faster words and bounded storage](arena.md)
+- [The library survives the boot](boot.md)
 
 # The C compiler
 

@@ -41,7 +41,7 @@ which restores the parent file and supplies a line feed.
 \ calls to the seed's words, which do the 64-bit work in 32-bit steps.
 \
 \ Depends on forth/010-lib.fth: constant, variable, create, allot, s,,
-\ char, [lit], if,/then,, begin,/until,, swap, dup, over, nip, drop, >r, r>,
+\ char, if,/then,, begin,/until,, swap, dup, over, nip, drop, >r, r>,
 \ +, -, /, *, >, !, @, ptr@, c!, c,, write, die, native!, brk-alloc.
 
 \ ----- The compiler's arithmetic in machine code -----
@@ -158,6 +158,30 @@ Remove the `include` line and the same definition takes 69 bytes.
 For a zero input, the old `0branch` returns to byte 48. The new
 jump goes to byte 39. **Both land on the instruction that starts
 pushing 105.**
+
+**Your turn.** Restore the `include` line in `choose.fth`. Replace both
+remaining lines with a definition of `select ( a b flag -- result )`
+and a test. Give `select` the same rule as C's `flag ? a : b`. Keep
+`a` for any nonzero flag and `b` for zero.
+Run `7 21 35 0 select + die`, then change `0` to `$100000000`.
+What does the `7` test?
+
+*Hint.* Once `if,` consumes the flag, which choice is on top?
+
+<details>
+<summary>Check both paths through select</summary>
+
+```forth example=library status=42
+include forth/020-cc-arena.fth
+: select if, drop else, swap drop then, ;
+7 21 35 0 select + die
+```
+
+With zero, `swap drop` removes 21, leaving `7 35` for `+`. Expect
+status 42. With `$100000000`, `drop` removes 35, leaving `7 21` for
+status 28. Both sums check that the cell below the arguments survived.
+
+</details>
 
 <details>
 <summary>Source for direct jumps and relative fixups</summary>
@@ -632,7 +656,7 @@ cc-arena-cap cc-arena-limit !
 : cc-arena-map ( bytes -- )
   dup cc-arena-limit !
   brk-alloc
-  dup 0= if, [lit] 10 cc-die then,
+  dup 0= if, 10 cc-die then,
   dup cc-arena-start ! cc-arena-ptr ! ;
 
 \ ----- cc-alloc -----
@@ -651,7 +675,7 @@ cc-arena-cap cc-arena-limit !
 : cc-alloc                                       ( n -- addr )
   7 + 8 / 8 *                                    \ align up to 8 bytes
   cc-arena-ptr @ swap over +                     ( old-top new-top )
-  dup cc-arena-start @ -  cc-arena-limit @ [lit] 10 cc-check-cap
+  dup cc-arena-start @ -  cc-arena-limit @ 10 cc-check-cap
   cc-arena-ptr ! ;                               ( -- old-top )
 ```
 
@@ -674,12 +698,7 @@ immediately. In that case even the first eight bytes stay unused.
 
 </details>
 
-The [next job](load.md), `tests/cc/job.fth`, starts with
-`include forth/layers.fth`. That list begins with the file we used
-for `choose`. After loading all the layers, the job runs
-`tinycc/tool-compile.fth`. Its call to `cc-arena-map` switches the
-compiler to a fresh 8 MiB arena. The original 32 KiB stays in the
-dictionary. The switch copies no entries. The next allocation
-starts at offset 0 in the new space.
-
-Now let's measure the file the compiler writes.
+What happens to the library if the kernel clears the arena?
+An old word might still jump to an address in that memory. On
+Linux the whole process ends together. On [the direct boot](boot.md),
+we need the library again for the next job.

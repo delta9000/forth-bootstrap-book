@@ -1,9 +1,8 @@
 # Run the compiler
 
-The job that ran `choose` printed `Hi`. This job writes a file.
-Give it the C program from [the opening chapter](start.md).
-We'll measure the executable, then run it to see how 42 reaches
-the shell.
+Back on Linux, give the Forth compiler the C program from
+[the opening chapter](start.md). This job writes an executable.
+We'll measure the file, then run it to see how 42 reaches the shell.
 
 ```c example=compiler status=42
 int main(void) { return 42; }
@@ -38,9 +37,11 @@ you may wait a minute for the first line.
 **Has `main` run when `wc -c` prints 226?** No. The seed compiled
 the Forth words of the C compiler into its dictionary, ran them on
 `answer.c` and wrote `answer`, an ELF file that Linux can load.
-When the seed exited with status zero, its dictionary and 8 MiB
-[arena](arena.md#reserving-space-for-the-compiler) disappeared.
-`wc -c` counts the bytes in the file the seed left behind.
+When the seed exited, Linux reclaimed the whole dictionary and
+the compiler's [arena](arena.md#reserving-space-for-the-compiler).
+On the [direct boot](boot.md#what-survives-a-second-call) the library
+would survive for the next job. Either way, the bytes we count
+belong to the file the job left behind.
 
 The shell then runs `"$work/answer"` in a new process that calls
 `main`. Why add `|| status=$?` here? With `set -e`, a nonzero
@@ -91,10 +92,15 @@ the Forth program treats them as data.
 
 ## Where does compilation end?
 
-The library opens `tests/cc/job.fth`. The job takes the output path
+The library opens `tests/cc/job.fth`. Its first line of code,
+`include forth/layers.fth`, loads the compiler, starting with
+the layer we used for [`choose`](arena.md). The job takes the output path
 from argument 3 and the C source path from argument 4, counting
-`./seed-forth` as zero. It loads the compiler definitions and calls
-the **driver**, the Forth code that puts the steps in order.
+`./seed-forth` as zero. It then runs the **driver**,
+`tinycc/tool-compile.fth`, which puts the steps in order. Its
+call to `cc-arena-map` gives the compiler a fresh 8 MiB arena.
+The original 32 KiB stays in the dictionary. No entries move.
+The next allocation starts at offset 0 in the new space.
 
 ```forth excerpt=tinycc/tool-compile.fth lines=29-33
 : tool-main
@@ -127,9 +133,9 @@ register the input file. The last `include` runs the driver.
 \ compiler reads SOURCE alone, so a test supplies what it calls.  The
 \ driver is the tools' (tinycc/tool-compile.fth).
 include forth/layers.fth
-: tool-output  [lit] 3 arg ;
-[lit] 4 arg dup zlen cc-prep-source-name
-[lit] 4 arg cc-input-file
+: tool-output  3 arg ;
+4 arg dup zlen cc-prep-source-name
+4 arg cc-input-file
 include tinycc/tool-compile.fth
 ```
 
@@ -174,25 +180,25 @@ next write starts at the first unwritten byte.
 \ cc-prep-source-name for quoted includes and lists the C inputs with
 \ cc-input-file.  This driver uses M2libc's include paths and writes
 \ an executable (0755) so the first tools can run before we have chmod.
-[lit] 8388608 cc-arena-map
+8388608 cc-arena-map
 create tool-include s, vendor/stage0-posix/M2libc
-tool-include [lit] 26 cc-prep-add-include
+tool-include 26 cc-prep-add-include
 create tool-include-stage0 s, vendor/stage0-posix
-tool-include-stage0 [lit] 19 cc-prep-add-include
+tool-include-stage0 19 cc-prep-add-include
 variable tool-fd
 variable tool-pointer
 variable tool-count
 : tool-write-output
-  tool-output [lit] 577 [lit] 493 open
-  dup 0< if, [lit] 121 die then, tool-fd !
+  tool-output 577 493 open
+  dup 0< if, 121 die then, tool-fd !
   cc-out-buf tool-pointer ! cc-out-pos @ tool-count !
   begin, tool-count @ while,
     tool-fd @ tool-pointer @ tool-count @ write
-    dup 0< if, [lit] 122 die then,
-    dup 0= if, [lit] 123 die then,
+    dup 0< if, 122 die then,
+    dup 0= if, 123 die then,
     dup tool-pointer +! tool-count @ swap - tool-count !
   repeat,
-  tool-fd @ close if, [lit] 124 die then, ;
+  tool-fd @ close if, 124 die then, ;
 : tool-main
   cc-load-files cc-preprocess cc-out-init cc-globals-init
   cc-emit-elf-header cc-native-program cc-finalize-globals cc-finalize-elf

@@ -53,17 +53,17 @@ down the table, ask **what can we run now?**
 
 | What runs | What it gives us |
 |---|---|
-| [Boot sector](tinycc.md#what-starts-the-machine) | The first 512 bytes read Forth text and compile new words into machine code. |
-| [Forth definitions](tinycc.md#extending-the-sector) | The remaining words the library needs. We can define `syscall6` now and use it once the kernel runs. |
+| [Boot sector](boot.md#what-starts-the-machine) | The first 512 bytes read Forth text and compile new words into machine code. |
+| [Forth definitions](boot.md#extending-the-sector) | The remaining words the library needs. We can define `syscall6` now and use it once the kernel runs. |
 | [Forth library](library.md) | Words for branches and arrays. Input still comes from memory until the kernel can open files. |
-| [Assembler written in Forth](tinycc.md#one-word-on-both-sides-of-the-kernel) | A kernel that can run programs and call back into Forth. |
+| [Assembler written in Forth](boot.md#one-word-on-both-sides-of-the-kernel) | A kernel that can run programs and call back into Forth. |
 | [C compiler written in Forth](load.md) | A command runner, the tools to prepare the C sources and the first working TinyCC. |
 | [TinyCC](tinycc.md#compare-the-right-files) | Successive builds of TinyCC itself. At `tcc-boot1` we match live-bootstrap's build, which starts with a different C compiler, MesCC. |
 
 A Forth **dictionary** pairs each word's name with its code.
 On the direct boot the library stays in that dictionary while
-the kernel starts. Later we'll [follow a single word](tinycc.md#one-word-on-both-sides-of-the-kernel)
-from the assembler into the C compiler.
+the kernel starts. Later we'll [follow a single word](boot.md#one-word-on-both-sides-of-the-kernel)
+from the assembler [into the C compiler](tinycc.md#the-first-job-on-the-full-disk).
 
 Our Linux seed runs on 32-bit x86 (i386). It supplies all 21
 words the library needs. The direct boot starts with eleven and
@@ -102,8 +102,8 @@ python3 boot/build.py --run
 
 The kernel runs `/answer.fth` twice. Look for **42** and then
 **44** on the console. How can the same file print a different
-answer the second time? The last chapter shows
-[what survives the first call](tinycc.md#what-survives-a-second-call).
+answer the second time? Follow
+[what survives the first call](boot.md#what-survives-a-second-call).
 
 </details>
 
