@@ -79,6 +79,10 @@ class PackageBookTests(unittest.TestCase):
     def build(self):
         return pkg.package(self.root, self.output)
 
+    def readme(self):
+        with zipfile.ZipFile(self.output) as archive:
+            return archive.read("forth-bootstrap-book/README.txt").decode()
+
     def add_svg_figure(self, name="scope-storage"):
         relative = f"images/mechanisms/{name}.svg"
         svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 80">'
@@ -117,6 +121,15 @@ class PackageBookTests(unittest.TestCase):
             self.assertEqual(recorded, manifest)
             self.assertIn("theme/reader-789.js", manifest["files"])
 
+    def test_readme_checks_out_the_recorded_book_commit_in_a_separate_directory(self):
+        _, manifest = self.build()
+        readme = self.readme()
+        self.assertIn("    git clone https://github.com/delta9000/forth-bootstrap-book.git forth-lab\n"
+                      "    cd forth-lab\n"
+                      f"    git checkout --detach {manifest['book']['commit']}\n", readme)
+        self.assertIn("submodule commands under “Try the first file”", " ".join(readme.split()))
+        self.assertNotIn("packaged with local changes", readme)
+
     def test_dirty_manuscript_is_identified_by_content_and_not_only_commit(self):
         _, before = self.build()
         self.write("book/intro.md", "# Intro\n\nAn edited working edition.\n")
@@ -125,6 +138,9 @@ class PackageBookTests(unittest.TestCase):
         self.assertTrue(after["book"]["dirty"])
         self.assertEqual(before["book"]["commit"], after["book"]["commit"])
         self.assertNotEqual(before["manuscript_inputs_sha256"], after["manuscript_inputs_sha256"])
+        readme = self.readme()
+        self.assertIn("packaged with local changes", readme)
+        self.assertIn(f"git checkout --detach {before['book']['commit']}", readme)
 
     def test_missing_published_page_fails_before_replacing_existing_archive(self):
         self.output.parent.mkdir()
@@ -284,6 +300,7 @@ class PackageBookTests(unittest.TestCase):
         _, manifest = self.build()
         self.assertTrue(manifest["forth_bootstrap"]["tracked_dirty"])
         self.assertTrue(manifest["book"]["dirty"])
+        self.assertIn("packaged with local changes", self.readme())
 
 
 if __name__ == "__main__":

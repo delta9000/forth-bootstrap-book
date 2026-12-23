@@ -707,16 +707,39 @@ include-job
 
 ## Check the boundary
 
-Put `include byte.fth` on one line and `emit` on the next. Predict
-the output for two versions of `byte.fth`, one containing `72` and
-one containing `72 \ comment`. Neither has a final newline.
+Put `include byte.fth` on one line and `emit` on the next. A relative
+path starts in the directory where you ran the seed. Predict the
+output for two versions of `byte.fth`, one containing `72` and one
+containing `72 \ comment`. Neither has a final newline.
+
+<details>
+<summary>Run both versions without a final newline</summary>
+
+Run this from `forth-bootstrap/`. The job gives `include` the full
+path as one token, so use a directory without spaces. `printf '%s'`
+adds no newline. Under QEMU, prefix `./seed-forth` with `qemu-i386`.
+
+```sh
+work=$(mktemp -d /tmp/forth.XXXXXXXX)
+printf 'include %s/byte.fth\nemit\n' "$work" > "$work/job.fth"
+for body in '72' '72 \ comment'; do
+  printf '%s' "$body" > "$work/byte.fth"
+  ./seed-forth forth/010-lib.fth "$work/job.fth" | od -An -tx1
+done
+```
+
+</details>
 
 <details>
 <summary>Trace the last read from each file</summary>
 
-Both jobs print `H`. In the first, the line feed keeps `72` and
-`emit` from joining into `72emit`. In the second, it ends the
-comment so `emit` survives. The data stack persists across files.
+Reading the path already [consumed its trailing newline](reader.md#stop-at-the-right-byte).
+The next byte in the parent file is the `e` of `emit`.
+
+Both jobs print `H` (hex `48`). In the first, the line feed from
+`file-key` keeps `72` and `emit` from joining into `72emit`. In the
+second, it ends the comment so `emit` survives. The data stack
+persists across files.
 
 </details>
 

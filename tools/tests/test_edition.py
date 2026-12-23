@@ -186,6 +186,22 @@ class ExecutedExamples(unittest.TestCase):
         self.assertEqual(trace("library.md"), to_return_stack("xt") + [
             ("—", "R"), ("21", "R"), ("21", "—")])
 
+    def test_compiler_cursor_trace(self):
+        source = (edition.BOOK / "load.md").read_text()
+        program = re.search(r"^int main.*$", source, re.M)[0].encode()
+        keyword_end = program.index(b"return") + len(b"return")
+        number_end = program.index(b"42") + 2
+        semicolon_end = program.index(b";") + 1
+        chapter = (edition.BOOK / "cc-statements.md").read_text()
+        table = chapter.split('<div class="cursor-trace">', 1)[1].split('</div>', 1)[0]
+        rows = re.findall(r"^\| .*? \| (\d+) \| (.*?) \| `(0x[0-9a-f]+)` \|$", table, re.M)
+        actual = [(int(i), token.strip("`"), int(out, 16)) for i, token, out in rows]
+        self.assertEqual(actual, [
+            (keyword_end, "none", 0xcc), (number_end, "none", 0xcc),
+            (number_end, "42", 0xcc), (semicolon_end, ";", 0xd2),
+            (semicolon_end, ";", 0xd8), (semicolon_end, "none", 0xd8),
+        ])
+
     def test_call_bytes_in_the_trace_match_the_example(self):
         chapter = (edition.BOOK / "compiler-loop.md").read_text()
         shown = re.search(r"^first seven bytes +(.+)$", chapter, re.M)[1]
@@ -247,6 +263,10 @@ class ExecutedExamples(unittest.TestCase):
         image[0x90:0x95] = bytes.fromhex("e8 4c 00 00 00")
         image[0xcc:0xd1] = bytes.fromhex("b8 01 00 00 00")
         image[0xe1:0xed] = bytes.fromhex("55 83 ec 08 89 e5 81 ec 00 00 00 00")
+        for offset, target in ((0xed, 0xc0), (0xf4, 0x119)):
+            distance = target - (offset + 5)
+            image[offset] = 0xe8
+            image[offset + 1:offset + 5] = distance.to_bytes(4, "little", signed=True)
         tryit.check_trace("tinycc.md", image)
         with self.assertRaisesRegex(ValueError, "315-byte"):
             tryit.check_trace("tinycc.md", image[:-1])

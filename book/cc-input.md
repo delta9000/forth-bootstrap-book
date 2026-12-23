@@ -122,11 +122,22 @@ Once the lexer takes the semicolon, the byte position is 27.
 Giving the token back and taking it again both leave the position
 at 27. Only the flag changes.
 
-For a number, the lexer also saves the spelling. `tok-str-addr`
-and `tok-str-len` identify a slice of the preprocessed text in
-`cc-src-buf`. The text stays in place throughout the parse.
+## Where do the letters go?
 
-Change `42` to `42LL`. The value is still 42. The extra letters
+Change `42` to `42LL`. The decimal loop stops at the first `L`,
+at byte 26. Why doesn't the parser get `LL` as a separate token?
+
+The word that called the loop, `cc-lex-number`, reads the suffix
+before it finishes the token. It saves the start address in
+`tok-str-addr` and the full length in `tok-str-len`. These identify
+a slice of `cc-src-buf`, which stays in place throughout the parse.
+
+| Spelling from byte 24 | `tok-num` | `tok-str-len` | Next unread byte |
+|---|---:|---:|---|
+| `42` | 42 | 2 | `;` at 26 |
+| `42LL` | 42 | 4 | `;` at 28 |
+
+The value stays the same. The two extra letters
 [change its type](cc-types.md#count-bytes-on-the-target).
 
 ## Source for input, preprocessing and tokens

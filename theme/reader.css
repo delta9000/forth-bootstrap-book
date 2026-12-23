@@ -111,9 +111,9 @@ main details > :last-child { margin-bottom: 0.6rem; }
     overflow-wrap: anywhere;
 }
 .book-listing-label + pre { margin-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
+:is(.stack-trace, .cursor-trace) { break-inside: avoid; margin: 1.8rem 0; }
+:is(.stack-trace, .cursor-trace) .table-wrapper { margin: 0; }
 /* One box per cell. Align the oldest cells across rows. */
-.stack-trace { break-inside: avoid; margin: 1.8rem 0; }
-.stack-trace .table-wrapper { margin: 0; }
 .stack-trace table :is(th, td) { text-align: left; }
 .stack-trace table :is(th, td):not(:first-child) { white-space: nowrap; }
 .stack-trace table td:not(:first-child) code {
@@ -157,7 +157,7 @@ main details > :last-child { margin-bottom: 0.6rem; }
     .trace-current td:first-child { box-shadow: inset 3px 0 var(--links); }
 }
 @media (max-width: 600px) {
-    .stack-trace table :is(th, td) { padding: 0.6rem 0.5rem; }
+    :is(.stack-trace, .cursor-trace) table :is(th, td) { padding: 0.6rem 0.5rem; }
     .trace-controls { gap: 0.6rem; font-size: 1.2rem; }
 }
 .sidebar { font-family: var(--book-ui); border-right: 1px solid var(--book-rule); }

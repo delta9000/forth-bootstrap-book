@@ -45,9 +45,10 @@ flags byte marks it **immediate**, so the loop calls it even in
 compile mode. It writes `ret 4` and sets `STATE` to zero. The colon
 has that bit clear, so we can compile a call to `:` inside another word.
 
-Try ending the file at `: twice dup +`. The seed exits with status 0
-even though the word lacks a return. To test a definition, call it
-and check the result.
+If the seed reaches the end of the file, it exits with status 0
+regardless of what's on the stack. Even `: twice dup +` ends
+that way, though the word lacks a return. To test a definition,
+call it and check the result.
 
 <details>
 <summary>Source for the mode cell and the two defining words</summary>
@@ -156,8 +157,9 @@ uses the byte count as the exit status. Which five bytes will you see?
 reads `0 0 0 4 syscall6` one word at a time into that same buffer.
 By the time the write runs, the first five bytes spell **`sysca`**.
 
-Try a second file. Can the write finish before the loop reads
-another word?
+Inside a definition the seed turns each number into instructions
+that push it when the word runs. Try a second file. Can the write
+finish before the loop reads another word?
 
 ```forth example=seed status=5 output=hello
 : echo 1 token 0 0 0 4 syscall6 ;
@@ -165,10 +167,9 @@ echo hello
 0 0 0 0 0 1 syscall6
 ```
 
-When the seed compiles `echo`, it turns `0 0 0 4` into instructions
-that push those numbers. Once `token` reads `hello`, those instructions
-and the call to `syscall6` run without reading another word. This
-file prints **`hello`**. Both files exit with status 5.
+Once `token` reads `hello`, the code in `echo` pushes `0 0 0 4` and
+calls `syscall6` without reading another word. This file prints
+**`hello`**. Both files exit with status 5.
 
 </details>
 

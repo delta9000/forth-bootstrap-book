@@ -86,7 +86,9 @@ def check_trace(page, image):
             raise ValueError(f"expected the 315-byte wrapper, got {len(image)}")
         # The entry call skips setup (33 bytes) and lands on the wrapper.
         windows = {0x90: "e8 4c 00 00 00", 0xcc: "b8 01 00 00 00",
-                   0xe1: "55 83 ec 08 89 e5 81 ec 00 00 00 00"}
+                   0xe1: "55 83 ec 08 89 e5 81 ec 00 00 00 00",
+                   # The wrapper calls setup behind it and app ahead of it.
+                   0xed: "e8 ce ff ff ff", 0xf4: "e8 20 00 00 00"}
     elif page == "cc-types.md":
         windows = {0xeb: "0f 84 1f 00 00 00"}
     else:
@@ -112,7 +114,7 @@ def required_cases(cases):
         (page + ".md", kind, "status")
         for kind, pages in (
             ("seed", ["start", "seed", "seed", "reader"] + ["compiler-loop"] * 5),
-            ("library", ["library", "library", "library", "control", "arena"]),
+            ("library", ["library", "library", "library", "control", "arena", "arena"]),
             ("compiler", ["load", "cc-input", "cc-types", "cc-expressions", "cc-program", "tinycc"]),
         ) for page in pages
     )

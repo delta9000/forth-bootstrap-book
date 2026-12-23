@@ -46,9 +46,10 @@ as we go. You can leave the full source listings closed.
 
 ## Try the first file
 
-Start at the root of the book checkout on x86-64 Linux with Git,
-Bash and coreutils. These commands fetch the pinned sources and
-the assembler for the exercises.
+Use x86-64 Linux with Git, Bash and coreutils. If you're reading
+the offline ZIP, follow `README.txt` inside it to get the matching
+book checkout. From the root of that checkout, fetch the pinned
+sources and the assembler for the exercises.
 
 ```sh
 git submodule update --init forth-bootstrap

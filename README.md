@@ -16,8 +16,9 @@ The short Forth excerpts show the decisions behind the examples. The
 full listings let you reconstruct the files that made them.
 
 In the HTML book, choose **Step through** to predict the next move
-in the [return stack](book/seed.md#a-return-address-has-a-high-half-too)
-and [execute](book/library.md#where-should-execute-return) examples.
+on the [return stack](book/seed.md#a-return-address-has-a-high-half-too),
+work out [where `execute` returns](book/library.md#where-should-execute-return)
+and track [which bytes the compiler reads and writes](book/cc-statements.md#who-consumes-the-semicolon).
 The complete tables also work on paper and with JavaScript disabled.
 
 This edition follows the exact [forth-bootstrap](forth-bootstrap)

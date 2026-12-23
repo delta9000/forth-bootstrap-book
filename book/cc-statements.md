@@ -33,22 +33,29 @@ For a bare return, that test takes the semicolon. In `return 42;`
 it finds the number, so the `else,` arm gives it back and calls
 `cc-parse-expr`.
 
-Follow the two positions in `int main(void) { return 42; }`. Each row
-shows the next byte to read and the next byte to write after the
-action. Both offsets count from zero.
+Follow `int main(void) { return 42; }` one action at a time.
+**Input** gives the decimal offset of the next byte to read.
+**Output** gives the hex offset of the next byte to write.
+Both count from zero. Which two actions change only the pending
+token?
 
-| Action | Input position | Pending token | Output position |
+<div class="cursor-trace">
+
+| Action | Input | Pending | Output |
 |---|---:|---|---:|
 | Read `return` | 23 | none | `0xcc` |
 | Inspect `42` | 26 | none | `0xcc` |
-| Give the number back | 26 | `42` | `0xcc` |
+| Give `42` back | 26 | `42` | `0xcc` |
 | Compile the expression | 27 | `;` | `0xd2` |
-| Convert the result and emit the return | 27 | `;` | `0xd8` |
-| Take the semicolon | 27 | none | `0xd8` |
+| Convert and emit the return | 27 | `;` | `0xd8` |
+| Take `;` | 27 | none | `0xd8` |
 
-The expression parser read the semicolon while looking for another
-operator. The return parser leaves it pending while it writes the
-next six bytes. The input position stays at 27.
+</div>
+
+Giving `42` back and taking the saved `;` leave both positions
+alone. In between, the expression parser reads the semicolon
+while looking for another operator. The return parser leaves
+it pending while it writes the next six bytes.
 
 ## Why the sign extension runs twice
 

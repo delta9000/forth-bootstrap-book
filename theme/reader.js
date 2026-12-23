@@ -79,9 +79,10 @@
     const titles = main.querySelectorAll(":scope > h1");
     if (titles.length !== 1) return;
 
-    // Read the stack diagrams from the published tables. Future actions stay
-    // visible so the reader can predict both stacks before revealing a row.
-    main.querySelectorAll(".stack-trace").forEach(trace => {
+    // Leave future actions visible. Use the table's own headings to announce
+    // the values in each revealed row, whether they are stacks or offsets.
+    main.querySelectorAll(".stack-trace, .cursor-trace").forEach(trace => {
+        const labels = Array.from(trace.querySelectorAll("thead th"), th => th.textContent.trim());
         const rows = Array.from(trace.querySelectorAll("tbody tr"));
         if (!rows.length) return;
         const controls = document.createElement("div");
@@ -111,12 +112,14 @@
                 status.textContent = "";
                 return;
             }
-            const [action, data, ret] = Array.from(rows[index].cells,
-                cell => cell.textContent.trim().replace(/^—$/, "empty"));
+            const parts = Array.from(rows[index].cells, (cell, i) => {
+                const value = cell.textContent.trim().replace(/^—$/, "empty").replace(";", "semicolon");
+                return i === 0 ? value : labels[i] + " " + value;
+            });
             status.textContent = `Step ${index + 1} of ${rows.length}. `;
             const detail = document.createElement("span");
             detail.className = "trace-announcement";
-            detail.textContent = `${action}. Data stack ${data}. Return stack ${ret}.`;
+            detail.textContent = parts.join(". ") + ".";
             status.append(detail);
         }
         step.addEventListener("click", () => show((current + 1) % rows.length));

@@ -30,8 +30,11 @@ Like our [original function](cc-program.md#finish-a-call-after-writing-it),
 it takes 12 bytes for the prologue, 12 for the explicit return
 and 9 for the fallback return.
 
+The wrapper makes two calls of its own. Which one needs a
+[fixup in the arena](arena.md#reserving-space-for-the-compiler)?
+
 <details>
-<summary>Check the names and the distance</summary>
+<summary>Check the names and the calls</summary>
 
 The first `main` keeps its name. The preprocessor renames the
 second one to `app`. The entry routine calls the wrapper, which
@@ -42,6 +45,11 @@ adds the 1 from `setup` to the 42 from `app`. The shell sees **43**.
 `0x95`. The distance is `0xe1 − 0x95 = 0x4c`, so the five bytes
 are `e8 4c 00 00 00`. A distance of `0x51` means you measured
 from the start of the call.
+
+Inside the wrapper, the compiler already knows the address of
+`setup`. For `app` it has only a declaration. It records the place
+to patch, then fills in the distance when it reaches the renamed
+function.
 
 </details>
 
@@ -106,9 +114,10 @@ distance once it finds `main` in the C source.
 
 The new input, `tinycc/direct-input.c`, includes `mes-libc.c` first
 and TinyCC's `tcc.c` second. The first file supplies the parts of
-GNU Mes 0.28's C library TinyCC needs. Its first include,
-`tinycc/mes-libc-native.c`, defines several functions before
-`main`. Look for the wrapper in its last seven lines.
+GNU Mes 0.28's C library TinyCC needs. It starts by including
+`tinycc/mes-libc-native.c`, where this project replaces the Mes
+startup code. That file defines several functions before `main`.
+Look for the wrapper in its last seven lines.
 
 ```c
 int
@@ -120,7 +129,7 @@ main (int argc, char **argv)
 #define main __native_main
 ```
 
-The call at `0x90` reaches the library's `main`. The preprocessor
+The call at `0x90` reaches the wrapper's `main`. The preprocessor
 renames TinyCC's own `main` in `tcc.c` to `__native_main`, just as
 it renamed ours to `app`. The wrapper sets up input and output,
 passes the command line to TinyCC and gives its result to `exit`.

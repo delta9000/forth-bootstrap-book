@@ -137,8 +137,10 @@ The shell sees only the low eight bits, so how can we make a
 missing high half show up in the exit status?
 
 The word `/` divides the second value by the top one, treating
-both as unsigned and dropping the remainder. Predict the status
-with a full copy and with a copy whose high half is always zero.
+both as unsigned and dropping the remainder. Predict the status.
+Then suppose only `dup` goes wrong. It keeps the original intact
+but clears the high half of the copy. Every other push still works.
+What status would expose the mistake?
 
 ```forth example=seed status=3
 4294967295 1 + dup + 4294967296 + 4294967296 /

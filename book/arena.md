@@ -16,6 +16,11 @@ Both inputs have zero in `eax`, so a test of that register alone
 would print `ii`. We still get `Hi` and a newline. Only the high
 half distinguishes the two cases.
 
+How did the reader get back to `choose.fth`? The call to `key`
+inside the seed still goes to its original address. The
+[jump there](control.md#crossing-a-file-boundary) runs `file-key`,
+which restores the parent file and supplies a line feed.
+
 <details>
 <summary>Source for native arithmetic and redirects</summary>
 
@@ -413,9 +418,38 @@ seed-over code: over  here code-start !
 
 </details>
 
-The new lookup word `fh-find` must find the newest exact match
+What about the call to `find` already compiled into [tick](library.md)?
+The line `' find ' fh-find native!` puts a jump at the original
+address of `find`. Even tick now calls `fh-find`, which uses a
+hash table to narrow the search.
+
+It must still return the code address of the newest exact match
 and leave its [header](reader.md#follow-the-links) in `LAST_FOUND`.
 An old header for `dup` would hide the immediate bit.
+
+<details>
+<summary>Test an old call after the code changes</summary>
+
+Run this job with the library. The first line saves the address
+of `find`. Each `' letter` runs the same tick. Which definition of
+`letter` should it find each time?
+
+```forth example=library status=233 output=Hi
+' find constant old-find
+: letter 72 ;
+' letter execute emit
+include forth/020-cc-arena.fth
+: letter 105 ;
+' letter execute emit
+old-find c@ die
+```
+
+Expect `Hi`. The last line reads the first byte at the saved
+address. The status is 233 (hex `E9`), the first byte of the
+jump. Remove the `include` line. The output stays `Hi` but the
+status becomes 86 (hex `56`), the original `push esi`.
+
+</details>
 
 <details>
 <summary>Source for dictionary lookup by name</summary>
@@ -474,16 +508,18 @@ dup fh-buckets !  32768 + fh-pool !
 
 ## Reserving space for the compiler
 
-In `choose` we kept a fixup on the stack until `else,` ran. Now
-imagine compiling a C loop with two `break` statements. Both jumps
-must land just past the loop. We need to remember **both places to
-patch**, and we could encounter more before the loop ends.
+In `choose` we kept a fixup on the stack until `else,` ran.
+Now suppose a C file declares `int app(void);` and calls `app()`
+twice before defining it. The compiler knows the name and return
+type. It has no address for the body yet.
 
-The compiler keeps a list. For each `break`, `cc-add-fixup-to-list`
-stores two cells. One holds the offset of the jump's four-byte
-field in the output file. The other links to the previous entry.
-Once we know the destination, we follow the links and fill in
-each distance.
+For each call the compiler writes `E8 00 00 00 00`. It must
+remember **both places to patch**. The word `cc-add-fixup-to-list`
+keeps two cells per call. One holds the file offset of the four
+bytes after `E8`. The other links to the previous entry for `app`.
+When we reach the definition, we follow the links and fill in
+each distance. The calls go to the same place, but each starts
+from a different address.
 
 <details>
 <summary>Source for lexer state and capacity checks</summary>

@@ -276,9 +276,21 @@ forth-bootstrap-book directory and start a local server.
 Open http://127.0.0.1:8000/ and stop the server with Ctrl-C when done.
 External references require a network connection.
 
-To run the examples, use the matching Git checkout and follow its README.
-MANIFEST.json identifies the book commit, source pin and any tracked
-changes. It also records SHA-256 hashes of manuscript inputs and package
+The ZIP has no Git checkout. To run the examples, go online and run
+these commands in a fresh directory outside the extracted book.
+
+    git clone https://github.com/delta9000/forth-bootstrap-book.git forth-lab
+    cd forth-lab
+    git checkout --detach {commit}
+
+If Git cannot find that commit, stop and ask whoever supplied the ZIP
+for the repository that contains it.
+{working_note}
+After a successful checkout, stay in forth-lab and run the submodule
+commands under “Try the first file” in the opening chapter.
+
+MANIFEST.json lists the book commit, source pin and changed files.
+It also records SHA-256 hashes of manuscript inputs and package
 files. Packaging checks local assets and modification times. Run ./check.sh
 in the book checkout to check source listings and execute the examples.
 The final chapter describes the separate TinyCC and boot checks.
@@ -305,7 +317,13 @@ def package(root, output):
     info = provenance(root)
     if "README.txt" in payload or "MANIFEST.json" in payload:
         raise PackageError("README.txt and MANIFEST.json are reserved package filenames")
-    payload["README.txt"] = README.encode()
+    working_note = ""
+    if info["book"]["dirty"] or info["forth_bootstrap"]["tracked_dirty"]:
+        working_note = ("\nThis edition was packaged with local changes. Git checks out only\n"
+                        "the base commit. To match this edition, get the changes listed in\n"
+                        "MANIFEST.json from whoever supplied the ZIP.\n")
+    payload["README.txt"] = README.format(commit=info["book"]["commit"],
+                                          working_note=working_note).encode()
     manifest = {"format_version": 1, **info,
                 "manuscript_inputs_sha256": sha256(json_bytes(input_hashes)),
                 "manuscript_inputs": input_hashes,

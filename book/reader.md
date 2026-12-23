@@ -130,7 +130,8 @@ byte    2 1 · d u p · +
 Byte values 1 through 32 separate tokens. The word `token` skips
 leading separators, collects bytes above 32 and takes the first separator
 after them. Reading `21` consumes the space at offset 2, leaving
-`d` for the next call.
+`d` for the next call. A token can hold up to 255 bytes. A 256th
+byte ends the run with status 2 before lookup.
 
 Every token goes into the same area of memory, a **buffer**. After
 `dup`, the next token overwrites only the `d` with `+`. How can

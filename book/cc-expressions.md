@@ -83,6 +83,9 @@ int main(void) { return 50 - 2 * 4; }
 int main(void) { return 84LL / 2; }
 ```
 
+In the division, what does `cc-last-expr-type` hold just after
+the parser reads `2`? What must the parser remember about `84LL`?
+
 <details>
 <summary>Follow the subtraction on the stack</summary>
 
@@ -113,11 +116,15 @@ the difference.
 <details>
 <summary>Check the division before trying to run it</summary>
 
-`84LL` makes the division a 64-bit operation. The final conversion
-to the `int` that `main` returns would come too late.
-`cc-native-binop-emit` refuses the operation even for small values.
-Expect `cc: line 1: error 131` on standard error, status 131 and
-no new executable.
+Parsing `2` leaves `int` in `cc-last-expr-type`. Before reading
+that operand, `cc-parse-mul` saved the type of `84LL` on **the
+Forth data stack**. Now `cc-expr-save-types` uses both types to
+choose `long long`.
+
+The division needs 64 bits. Converting the result to `int` for
+`main` would come too late. `cc-native-binop-emit` refuses the
+operation even for small values. Expect `cc: line 1: error 131`
+on standard error, status 131 and no new executable.
 
 </details>
 
