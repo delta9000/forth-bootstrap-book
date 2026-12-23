@@ -1,23 +1,36 @@
 # Build an expression parser
 
-Try `50 - 2 * 4` in the blank. Our current parser accepts
-the 50, then asks for a semicolon and finds `-`. We need a
-rule for when to stop reading.
+In `50 - 2 * 4` the parser sees the minus sign first. How
+can it tell that the subtraction has to wait? Predict the exit
+status if we subtract first, then if we multiply first.
 
-What if we read one number, one operator and one more number,
-then immediately combined them? We'd get 48, then 192.
-C gives multiplication higher **precedence**. The right
-operand of the subtraction is the whole product `2 * 4`.
+After the [Bash setup](cc-first.md#set-up-the-file), try the
+finished parser.
+
+```sh
+printf '%s\n' 'int main(void) { return 50 - 2 * 4; }' | build math
+```
+
+Expect **157 bytes** and `exit 42`. Subtracting first would
+give 48, then 192. C gives multiplication higher **precedence**.
+The parser needs to read all of `2 * 4` before it can tell the
+processor what to subtract from 50.
 
 ## Start with the smallest piece
 
-Give each rule a Forth word. Calling one rule from another
-as we read the input is the basis of **recursive descent**.
-Later, a parenthesized expression will take us back to the
-first rule inside the parentheses.
+Our last parser took one number and expected a semicolon.
+Give it three rules instead. A sum asks for products. A product
+asks for numbers. An `atom` reads one number.
 
-A sum asks for products. A product asks for single numbers.
-Each rule must leave the first token it can't use for its caller.
+Each rule gets a Forth word. Calling one rule from another
+as we read the input is the basis of **recursive descent**.
+Each word leaves the first token it can't use for its caller.
+
+If you're typing along, remove the final `simple` from your
+`pair` step and keep the definitions.
+
+<details>
+<summary>Why include the preprocessor?</summary>
 
 Layer 100 supplies the bootstrap's operator table and the
 words that emit each operation. It also evaluates conditions
@@ -25,6 +38,8 @@ for `#if`. The **preprocessor** uses that directive to decide
 which lines of C to keep. Load layer 040 first so the deferred
 word `cc-pp-eval` exists when layer 100
 installs that evaluator. We're still feeding the lexer directly.
+
+</details>
 
 ```forth step=math
 include cc/040-cc-prep.fth
@@ -42,14 +57,16 @@ this number has no fields.
 
 ## Decide who gets the next token
 
-After a number, `+` would continue the expression. A semicolon ends
-the statement. The expression parser has to read the next token to
-tell which it has. How can it leave the semicolon for the statement
-parser?
+Right after `50`, the parser has to look ahead. If it sees
+`*`, the product continues. If it sees `-`, the product is
+complete. How can the sum read that same minus sign?
 
 One flag is enough. `cc-putback-token` marks the current token as
 pending. The next `cc-next-token-keep` clears the flag and uses the
-token already in the cells.
+token already in the cells. The input position stays put.
+
+<details>
+<summary>See how the lexer remembers one token</summary>
 
 ```forth excerpt=cc/050-cc-lex.fth lines=650-660
 : cc-next-token-keep
@@ -67,6 +84,8 @@ token already in the cells.
 
 Only one token can wait. Two calls to `cc-putback-token`
 would still leave just the current token pending.
+
+</details>
 
 ## Build a product
 
@@ -89,7 +108,10 @@ to this level. The row tells us which instructions to emit.
 `>r` saves the address on Forth's return stack. We must keep
 the left operand too. `cc-save-left` saves its type information
 in Forth and writes instructions to save its value when the C
-program runs. Pause just before reading 4.
+program runs.
+
+<details>
+<summary>See what we saved just before reading 4</summary>
 
 | Where | What we saved for `2 * 4` |
 |---|---|
@@ -97,14 +119,22 @@ program runs. Pause just before reading 4.
 | Forth data stack | `0x00020000 0 0 0` for type, record, inner array size and qualifiers. Only the type matters here. |
 | Output buffer | `52 50`, the instructions that will push `edx` and `eax` on the C program's stack. |
 
-We can now read 4. The word `r>` retrieves the
+</details>
+
+The second `atom` reads 4. The word `r>` retrieves the
 row and `cc-native-binop-apply` writes the instructions for multiplication.
 
 At `;` we get zero. `drop` removes that zero, and the last word
 gives the semicolon back. If we had seen another `*` the loop
 would have carried on with the product so far.
 
+Try the same loop on `50 - 2 * 4`. Which token does it give
+back on the first call? If you're taking a break, start with
+that token when you return.
+
 ## Let addition wait
+
+The first product is just 50. It gives the minus sign back.
 
 **Your turn.** Write `sum`. Use `level-add` for `+` and `-`.
 Where should it ask for a product? Where should it ask for
@@ -132,24 +162,32 @@ Compare your definition with this one. Keep one copy in the file.
 ' sum is expression
 ```
 
-Both calls must ask for `product`. The loop combines one
-subtraction at a time. So `50 - 6 - 2` becomes `(50 - 6) - 2`,
-which gives 42. Grouping the last two numbers first would give 46.
+Both calls ask for `product`. The second call reads `2 * 4`
+before `sum` writes the subtraction. Add the run line.
 
 ```forth run=math
 simple
 ```
 
-```sh
-python3 ../tools/steps.py math > "$work/cc.fth"
-printf '%s\n' 'int main(void) { return 50 - 2 * 4; }' | build
-```
+If you're typing along, repeat the opening command with plain
+`build` in place of `build math`. Look for the same 157 bytes
+and `exit 42`.
 
-Expect 157 bytes and `exit 42`. Our old `result,` still takes
-the final semicolon. How many times can the parsers inspect
-that one token?
+What if both operators belong to the same level? Predict
+the result of `50 - 6 - 2` before following the loop.
+
+<details>
+<summary>Check which subtraction comes first</summary>
+
+The second `product` stops at the next minus sign. So `sum`
+finishes `50 - 6` before reading 2. That gives 44, then 42.
+Grouping the last two numbers first would give 46.
+
+</details>
 
 ## One number and a semicolon
+
+How many times can the parser inspect one semicolon?
 
 For `return 42;`, `product` reads the semicolon and puts it
 back. `sum` takes the pending token and puts it back again.
@@ -222,16 +260,8 @@ call to `comma`.
 
 ## Two other ways to make 42
 
-We've seen the product work. Will `math` accept a division
-that gives the same result? The full compiler uses the same
-operator table and makes the same decision.
-
-The seed can divide two 64-bit Forth cells. This compiler can
-generate C integer division only for operands up to 32 bits wide.
-If one operand is a `long long` and the other an `int`, C converts
-the `int` to `long long` before dividing.
-
-Both expressions give 42 in C.
+Both expressions give 42 in C. Will `math` accept both? Look at
+the type of each operand before you decide.
 
 ```c example=compiler status=42
 int main(void) { return 50 - 2 * 4; }
@@ -241,8 +271,37 @@ int main(void) { return 50 - 2 * 4; }
 int main(void) { return 84LL / 2; }
 ```
 
-In the division, what does `cc-last-expr-type` hold just after
-the parser reads `2`? What must the parser remember about `84LL`?
+Try the division. If you're using your own file, use plain
+`build` again.
+
+```sh
+printf '%s\n' 'int main(void) { return 84LL / 2; }' | build math || echo "stopped at $?"
+wc -c < "$work/out"
+```
+
+Expect `cc: line 1: error 131` on standard error, `stopped at 131`
+and a count of zero. The shell opened `"$work/out"` before
+starting Forth. The compiler stopped before it wrote a byte.
+
+Why refuse such small numbers? The `LL` makes `84LL` a
+`long long`. C converts 2 to that same type **before dividing**.
+The compiler can generate integer division only up to 32 bits.
+Converting the answer to `int` for `main` would come too late.
+The full compiler makes the same decision.
+
+<details>
+<summary>How does the parser remember the type of 84LL?</summary>
+
+At `/`, `product` uses `cc-save-left` to keep the type of
+`84LL` on the Forth data stack. Reading 2 overwrites
+`cc-last-expr-type` with the code for `int`. Now
+`cc-expr-save-types` uses both types to choose `long long`.
+
+The seed can divide two 64-bit Forth cells. Here we're asking
+`cc-native-binop-emit` to write instructions for a C program.
+It refuses the 64-bit operation.
+
+</details>
 
 <details>
 <summary>Follow the subtraction on the stack</summary>
@@ -280,34 +339,10 @@ the difference.
 
 </details>
 
-<details>
-<summary>Check the division before trying to run it</summary>
-
-The `LL` suffix gives `84LL` the type `long long`. When it sees
-`/`, `product` uses `cc-save-left` to keep that type on
-**the Forth data stack**.
-Parsing `2` overwrites `cc-last-expr-type` with the code for `int`.
-Now `cc-expr-save-types` uses both types to choose `long long`.
-
-The division needs 64 bits. Converting the result to `int` for
-`main` would come too late. `cc-native-binop-emit` refuses the
-operation even for small values.
-
-</details>
-
-Try the second program with `math` still in `"$work/cc.fth"`.
-
-```sh
-printf '%s\n' 'int main(void) { return 84LL / 2; }' | build || echo "stopped at $?"
-wc -c < "$work/out"
-```
-
-Expect `cc: line 1: error 131` on standard error, `stopped at 131`
-and a count of zero. The shell opened `"$work/out"` before
-starting Forth. The compiler stopped before it wrote a byte.
-
-Our nine-byte exit sequence ends the process. What if the
-function that calculated 42 had to [return to another function](cc-statements.md)?
+**Next time**, start with [Give main a caller](cc-statements.md)
+and its one-line program. You can leave the output file empty.
+The next build will replace it. Watch where the 42 goes when
+`main` returns.
 
 ## Source for expressions
 

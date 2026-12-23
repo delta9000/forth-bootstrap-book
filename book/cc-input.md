@@ -1,24 +1,34 @@
 # Read a number
 
-Our first program gets 42 from a Forth literal. Let's move
-those two digits out of `cc.fth`. This time we'll type them
-into the compiler's standard input.
+Let's move the 42 out of the compiler. Give it `42` on
+standard input, then `17`. Both digits change. How many
+bytes of the instruction will change?
+
+After the [Bash setup](cc-first.md#set-up-the-file), try both.
+
+```sh
+printf 42 | build digits
+od -An -tx1 -j85 -N4 "$work/out"
+printf 17 | build digits
+od -An -tx1 -j85 -N4 "$work/out"
+```
+
+Expect two 98-byte programs. The first exits with 42 and the
+second with 17. At offset 85, `2a 00 00 00` becomes `11 00 00 00`.
+Only one byte changes.
 
 The characters `4` and `2` arrive as bytes `34 32` in hex.
-The instruction needs `2a 00 00 00`. Copying the input would
-give us neither the right number nor the right length.
+How do we get from those two bytes to `2a`?
 
 ## Keep the value so far
 
-What happens when we append a digit to a decimal number?
-The 4 in 42 is worth ten times as much as the 4 in 4.
-So multiply the value so far by ten and add the next digit.
+Appending the 2 turns four ones into four tens. For each
+digit, multiply the value so far by ten and add the digit.
 
-We'll use the bootstrap's source buffer. `cc-src-init` empties
-it and puts the cursor at the start. `cc-read-all` takes a file
-descriptor, a destination, a capacity and an error code. We
-supply descriptor 0, standard input, and save the byte count.
-Forth is still reading its own words from `cc.fth`.
+Forth reads its words from a file. That leaves standard input
+(descriptor 0) free for `read-source`. It resets the source
+buffer, reads the bytes into it and saves the count in
+`cc-src-len`. The 20 is the error code if the buffer fills up.
 
 ```forth step=digits
 : read-source
@@ -32,16 +42,15 @@ Forth is still reading its own words from `cc.fth`.
   repeat, ;
 ```
 
-Read `require` as a demand for a true flag. If the first byte
-isn't a digit, the job exits with status 1. Why make that check
-before the loop? Without it, empty input would give us a perfectly
-plausible zero.
+`require` stops the compiler with status 1 if its flag is false.
+We insist on a first digit before the loop. Otherwise empty
+input would give us a perfectly plausible zero.
 
 `cc-peek-char` lets us inspect a byte without taking it.
 At the end of the buffer it returns zero, which fails `digit?`.
 `cc-next-char` takes a byte and advances. Subtracting `[char] 0`
-turns the character code into a digit. Follow the Forth stack
-through `10 * cc-next-char [char] 0 - +` on the second pass.
+turns the character code into a digit. Here's the second pass
+for `42`, with the top of the Forth stack on the right.
 
 | After | Stack in decimal |
 |---|---|
@@ -57,25 +66,16 @@ Replace the previous run line with this one.
 read-source start-file decimal load, cc-eof? require exit-code, finish-file
 ```
 
+If you're typing along, repeat the commands above with
+`build` in place of `build digits`.
+
 ## Catch a mistake before it becomes a program
 
-Use the [same shell and `build` function](cc-first.md#try-it).
-If you typed the changes into `"$work/cc.fth"`, skip the first command.
+Try one extra byte. Which word catches the semicolon?
 
 ```sh
-python3 ../tools/steps.py digits > "$work/cc.fth"
-printf 42 | build
-printf 17 | build
+printf '42;' | build digits || echo "stopped at $?"
 ```
-
-Expect two 98-byte files in succession. The first exits with
-42, the second with 17. Each build replaces `"$work/out"`.
-Try `printf 298 | build` too. The shell sees 42 again. Use
-`od -An -tx1 -j85 -N4 "$work/out"` to see the difference between
-`2a 01 00 00` and `2a 00 00 00`.
-
-Now try `printf '42;' | build || echo "stopped at $?"`.
-Which word catches the semicolon? Why didn't `decimal` eat it?
 
 <details>
 <summary>Follow the unread byte</summary>
@@ -88,27 +88,36 @@ would stop it too. That's why we used `printf` without `\n`.
 
 </details>
 
-Keep the inputs to this experiment small and nonnegative.
-We haven't checked for overflow or handled signs. Our next
-input will be a line of C. Then we **need** that semicolon.
+Stick to small nonnegative numbers here. We haven't checked
+for overflow or handled signs.
 
 ## Read just enough
 
-The bootstrap's **lexer** groups characters into **tokens**,
-the pieces of C we'll recognize one at a time. The two characters
-`4` and `2` make one token. The semicolon makes another.
+In C we **need** that semicolon. The bootstrap's **lexer** groups
+characters into **tokens**. The two digits make one token and
+the semicolon makes another.
 
 ```c
 int main(void) { return 42; }
 ```
 
-The lexer keeps the position of the next unread byte in
-`cc-src-pos`. Counting from zero, the `4` is at byte 24, the
-`2` at 25 and the semicolon at 26.
+The lexer keeps the next unread byte's position in `cc-src-pos`.
+Counting from zero, the `4` is at byte 24. Where should the
+cursor be when the number is complete?
 
-How can the lexer see where the digits end and still leave the
-semicolon for the next token? Both `cc-peek-char` and `cc-next-char`
-return the current byte. Only `cc-next-char` advances `cc-src-pos`.
+| Next byte | Calculation | Value | Next position |
+|---|---|---:|---:|
+| `4` | 0 × 10 + 4 | 4 | 25 |
+| `2` | 4 × 10 + 2 | 42 | 26 |
+| `;` | Stop and save the value in `tok-num` | 42 | 26 |
+
+Only `cc-next-char` advances the cursor. The lexer uses the
+peeked byte for the arithmetic, so it can discard the copy
+from `cc-next-char`. The semicolon fails `digit?` and stays
+at position 26 for the next token.
+
+<details>
+<summary>Compare the bootstrap's decimal loop with ours</summary>
 
 ```forth excerpt=cc/050-cc-lex.fth lines=267-278
 : cc-lex-number-dec
@@ -125,40 +134,18 @@ return the current byte. Only `cc-next-char` advances `cc-src-pos`.
   tk-num tok-kind ! ;
 ```
 
-When Forth loads the lexer, the first `0` compiles a push. When
-the lexer runs, that push starts the running value at zero on
-the Forth stack. Between `begin,` and `while,` we test two conditions.
-`cc-eof? 0=` asks whether any input remains. `cc-peek-char digit?`
-asks whether the next byte is a digit.
+This loop tests both whether input remains and whether the
+next byte is a digit. Forth's `and` combines two flags already
+on the stack, so even at end of input we still peek. That's
+safe because `cc-peek-char` returns zero there.
 
-Both tests run every time. Forth's `and` combines two flags already
-on the stack. At end of input `cc-peek-char` checks the position and
-returns zero without reading past the buffer.
-
-If both flags are true, `while,` lets us into the loop body.
-Multiply the running value by ten and add the digit. `10`
-supplies the multiplier. `[char] 0` supplies the character code for
-zero. Subtracting it from the code for `4` gives the number 4.
-
-| Next byte | Calculation | Value | Next position |
-|---|---|---:|---:|
-| `4` | 0 × 10 + 4 | 4 | 25 |
-| `2` | 4 × 10 + 2 | 42 | 26 |
-| `;` | Stop and save the value in `tok-num` | 42 | 26 |
-
-`cc-next-char drop` advances past each digit and discards the byte
-we've already used. `repeat,` takes us back to the tests. The
-semicolon fails `digit?`, so the loop exits with that byte unread.
+</details>
 
 ## Keep the right facts
 
-When the test fails, execution resumes just after `repeat,`.
-`tok-num` and `tok-kind` give the addresses of two cells. `tk-num`
-gives the number 2, the code for a numeric token. So `tok-num !`
-stores 42 and `tk-num tok-kind !` records what that 42 means.
-
-The lexer reuses these cells. **Read the kind first.** It tells us
-how to interpret the other cells.
+The lexer stores 42 in `tok-num`. It sets `tok-kind` to
+`tk-num`, the code for a numeric token. The next token can
+reuse those cells. **Read the kind first.**
 
 | Spelling | Kind | Value |
 |---|---|---|
@@ -166,8 +153,8 @@ how to interpret the other cells.
 | `42` | `tk-num` | `tok-num` holds 42. |
 | `;` | `tk-punct` | `tok-num` now holds 59, the ASCII code for `;`. |
 
-We've met the three tokens inside the braces. Now we can
-[check their order and the rest of the line](cc-return.md).
+We can read 42 and leave the semicolon for its own turn.
+How do we [require that semicolon in the right place](cc-return.md)?
 
 ## Source for input, preprocessing and tokens
 

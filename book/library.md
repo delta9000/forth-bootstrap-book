@@ -1,14 +1,11 @@
 # Writing a word into the dictionary
 
-The library splits lookup and execution between two words. Tick
-(`'`) looks up the next name and leaves its code address, the
-[execution token](reader.md#follow-the-links) (`xt`), on the stack.
-`execute` takes that address and runs the word.
+Can we start a word by returning to it?
 
-Try this with [`twice`](compiler-loop.md). The line `21 constant half`
-defines a word that pushes 21. On the last line, `' half` gives us
-its address. At the end, `die` supplies the five zeros and the exit
-call number for `syscall6`.
+Keep [`twice`](compiler-loop.md) and give 21 a name of its own.
+`21 constant half` defines a word that pushes 21. On the last
+line, tick (`'`) reads a name and calls `find`. Stop just before
+`execute`. Do we have 21 on the stack yet?
 
 ```forth example=library status=42
 : twice dup + ;
@@ -16,13 +13,30 @@ call number for `syscall6`.
 ' half execute twice die
 ```
 
-Save this job as `half.fth` and run `./seed-forth forth/010-lib.fth half.fth`.
-The seed loads the library, which reads the job. Expect silence and
-exit status 42.
+Save this as `half.fth` and run `./seed-forth forth/010-lib.fth half.fth`.
+The seed loads the library, which reads the job. Use `echo $?`
+to see the status that `die` passes to the kernel.
 
-The library defines tick as `: ' token find ;`. Could we replace
-`' half` with `token half find`? Trace it on paper. Which four bytes
-will `find` see in each case?
+<details>
+<summary>Trace the last line from the quote to the exit</summary>
+
+Just before `execute`, we have the **address** of `half` on the
+stack. Only when `execute` runs `half` do we get 21. Then `twice`
+doubles it and `die` supplies the five zeros and the exit call
+number for `syscall6`. Expect silence and status **42**.
+
+</details>
+
+The library lets us separate lookup from execution. Tick
+reads the next name and leaves its [execution token](reader.md#follow-the-links)
+(`xt`), the address of its code. We can keep that address as long
+as we like before handing it to `execute`.
+
+Tick has a two-word body, `: ' token find ;`. Could we replace
+`' half` with `token half find`? Think back to the
+[two files that read `hello`](compiler-loop.md#what-the-loop-must-leave-alone).
+Try this substitution on paper only. Which four bytes will `find`
+see in each case?
 
 <details>
 <summary>Check the spelling in the buffer</summary>
@@ -30,8 +44,10 @@ will `find` see in each case?
 Either way, `token` leaves `TIB 4`. Inside tick the compiled call
 to `find` runs while those four bytes still spell `half`.
 
-At the top level the interpreter [reuses the buffer](compiler-loop.md#what-the-loop-must-leave-alone)
-to read `find`. Now the same `TIB 4` makes `find` look up **itself**.
+At the top level the interpreter reads `find` into that buffer
+before it calls `find`. Both names have four letters. Now the
+same `TIB 4` makes `find` look up **itself**. Following that
+with `execute` would call `find` with its two arguments missing.
 
 </details>
 
@@ -58,6 +74,9 @@ come off first? Recall how we [saved 21 across a call](seed.md#a-return-address-
 
 </details>
 
+<details>
+<summary>Fill the gap and follow both returns</summary>
+
 We need **`xt` above `R`** on the return stack. That gives us
 `: execute >r ;`. As before, the call to `>r` saves a temporary
 address `T`. Here `T` points to the `ret 4` at the end of `execute`.
@@ -79,9 +98,12 @@ A dash means no cells from this trace.
 
 </div>
 
-The interpreter resumes with 21 ready for `twice`. This depends
-on a successful lookup. Tick gives zero for a missing name, and
-`execute` would jump to address zero.
+</details>
+
+The order of the two returns matters. The first takes the address
+of `half`. The second takes the interpreter's address, with 21 now
+ready for `twice`. This depends on a successful lookup. Tick gives
+zero for a missing name, and `execute` would jump to address zero.
 
 Rewrite the last line of `half.fth` so that `half` runs by name
 and `execute` runs `twice`. Before you try it, predict what's on
@@ -101,18 +123,27 @@ reads `die`, and the exit status is still 42.
 
 ## Where the next byte goes
 
+What instructions did `constant` put at the address of `half`?
+One of them loads 21 into `eax`. Its first byte is hex `B8`, or
+184 in decimal. Follow that byte into the dictionary.
+
 Think of `HERE` as a C pointer `unsigned char *p` to the first free
 dictionary byte. Then `here-addr` gives us `&p` and `here` runs
 `here-addr @` to fetch `p`.
+
+Trace `184 c,` through `: c, here c! here 1 + here-addr ! ;`.
+As in `*p++ = 184`, we write a byte and advance the pointer.
+Here `c!` writes hex `B8` at `p` and `!` stores `p + 1` in `HERE`.
+
+<details>
+<summary>Find the pointer in the shared page</summary>
 
 `STATE`, `LATEST` and `HERE` occupy cells 0, 1 and 2. So
 `2 state cell[]` gives the same address as `here-addr`.
 The word `cell[]` runs `swap 8 * +` to add eight bytes per
 cell to the base address, giving `state 16 +`.
 
-Trace `184 c,` through `: c, here c! here 1 + here-addr ! ;`.
-As in `*p++ = 184`, we write a byte and advance the pointer.
-Here `c!` writes hex `B8` at `p` and `!` stores `p + 1` in `HERE`.
+</details>
 
 <details>
 <summary>Source for the cursor and the two writers</summary>
@@ -216,11 +247,18 @@ Here `c!` writes hex `B8` at `p` and `!` stores `p + 1` in `HERE`.
 
 </details>
 
-To load 21 into `eax`, we need four bytes after `B8`. The word
-`,4` writes them low byte first. Its opening `dup c,` writes
-hexadecimal `15` and keeps 21 on the stack. Dividing by 256 discards
-the byte just written. The quotient is zero, so the remaining bytes
-are `00 00 00`.
+Four bytes after `B8` tell the processor what to load. The word
+`,4` writes them low byte first. So `184 c, 21 ,4` gives us
+`B8 15 00 00 00`, one complete instruction.
+
+<details>
+<summary>Follow 21 through the four-byte writer</summary>
+
+The opening `dup c,` writes hexadecimal `15` and keeps 21 on the
+stack. Dividing by 256 discards the byte just written. The quotient
+is zero, so the remaining bytes are `00 00 00`.
+
+</details>
 
 <details>
 <summary>Source for system calls, comparisons and the four-byte writer</summary>
@@ -327,21 +365,38 @@ are `00 00 00`.
 
 ## The bytes of half
 
-In `: constant : push-body, 0 state ! ;` the first colon starts
-`constant` and the final `;` ends it. The seed compiles the second
-colon as a call.
+Look at the two colons in `: constant : push-body, 0 state ! ;`.
+Which one reads the name `half`?
 
-In `21 constant half` that call reads `half`, writes its header
-and sets `STATE` to 1. The interpreter checks the mode on the next
-token. Until then `constant` keeps running. First `push-body,` consumes
-21 and writes an 18-byte push and a three-byte return. Then `0 state !`
-restores interpret mode in time for `'`.
+<details>
+<summary>Match each colon with the name it reads</summary>
 
-Why 18 bytes? The [seed's literal](compiler-loop.md#a-name-gets-the-first-chance)
+The first colon reads `constant`. The seed compiles the second
+colon as a call. The final `;` ends `constant`. The second colon
+won't read a name until we use `constant`.
+
+</details>
+
+When we run `21 constant half`, the call inside `constant` reads
+`half`, writes its header and sets `STATE` to 1. The interpreter
+checks the mode on the next token. Until then `constant` keeps
+running. First `push-body,` consumes 21 and writes an 18-byte push
+and a three-byte return. Then `0 state !` restores interpret mode
+in time for `'`.
+
+<details>
+<summary>Why does the library need three more bytes for a push?</summary>
+
+The [seed's literal](compiler-loop.md#a-name-gets-the-first-chance)
 took 15. Both spend ten bytes loading the two halves of 21. To save
 the previous top, the seed uses a five-byte call to `dpush`. The
 library writes the subtraction and two stores directly into `half`,
 using eight bytes.
+
+</details>
+
+Find the five bytes we just wrote in the middle of `half`. Count
+from the first byte of the link.
 
 | Offsets from `here` before `constant` | Contents |
 |---|---|
@@ -447,7 +502,7 @@ here 21 constant answer here swap - die
 ```
 
 <details>
-<summary>Hint and answer</summary>
+<summary>Compare the two changes in HERE</summary>
 
 The two reads of `here` bracket the definition. After `swap`,
 subtraction gives the second address minus the first. The status
@@ -456,5 +511,7 @@ the start of the code. Its length stays 21 bytes.
 
 </details>
 
-We used a return to start another word. We can also use one to
-[skip part of a definition](control.md).
+The address we got from `' half` points just past the name, where
+the code makes room for a cell. Returning to that address starts
+`half`. Could we [skip part of a word](control.md) by returning
+to an address in the middle of it?

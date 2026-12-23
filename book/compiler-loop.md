@@ -1,18 +1,29 @@
 # When does a word run?
 
-We give `dup +` a name, `twice ( n -- 2n )`. The first line
-defines the word. The second uses it.
+What can `dup` copy when the only number it needs is still on
+the next line?
+
+The first line gives `dup +` a name, `twice ( n -- 2n )`. Predict
+the exit status. Then save both lines as `twice.fth` and run
+`./seed-forth twice.fth`. Check the status with `echo $?`.
 
 ```forth example=seed status=42
 : twice dup + ;
 21 twice 0 0 0 0 0 1 syscall6
 ```
 
-When the seed reads `dup`, the data stack is empty. The 21 is
-still in the file. We already know where the code for `dup` lives,
-so we can write a call to it, a call to `+` and a return. Writing
-those instructions is **compiling**. Running them with `21` on the
-stack gives 42. The program exits with that status and prints nothing.
+<details>
+<summary>Check the status and when the copy happens</summary>
+
+The program prints nothing and exits with **42**. The stack stays
+empty through the whole first line. On the second line `21` puts
+a number on the stack and `twice` runs `dup` followed by `+`.
+
+</details>
+
+The seed already knows the addresses of `dup` and `+`. It can
+write two calls and a return before it knows the number we'll
+double. Writing those instructions is **compiling**.
 
 ## Reading a definition
 
@@ -40,6 +51,18 @@ Count how far it moves from its starting address, `0x0805A000`.
 | `21` | interpret | none | 28 | `21` |
 | `twice` | interpret | none | 28 | `42` |
 
+The two calls take seven bytes each. Why does `;` add only three?
+If the loop saved a call to `;` for later, it would still be
+compiling when it reached `21`.
+
+The low bit of the tag marks `;` as **immediate**. The loop calls
+it even in compile mode. It writes `C2 04 00` for `ret 4` and sets
+`STATE` to zero. Later, when `twice` runs, that return takes us back
+to the loop with 42 on top.
+
+<details>
+<summary>Read the tags for the new name and the semicolon</summary>
+
 Seven bits in the tag can point back at most 127 bytes. The header
 for `:` lies much farther back. For each new word, `:` writes the
 previous header's full address followed by a zero tag. Trace the
@@ -55,14 +78,10 @@ contents    old LATEST  00    05    twice      space for code
 The new `LATEST` points at the tag. The name is already visible
 inside its own definition.
 
-Why does `;` add only three bytes? If the loop compiled a call to
-`;`, it would still be compiling when it reached `21`.
-
 The tag for `;` is `39 = 2 × 19 + 1`. The 19 counts bytes back
-to `state`. The extra 1 sets the low bit, marking `;` as **immediate**.
-The loop calls it even in compile mode. It writes the three bytes
-`C2 04 00` for `ret 4` and sets `STATE` to zero. Later, when
-`twice` runs, that `ret 4` takes us back to the loop with 42 on top.
+to `state`. The extra 1 sets the low bit.
+
+</details>
 
 If the seed reaches the end of the file, it exits with status 0
 regardless of what's on the stack. Even `: twice dup +` ends
@@ -152,29 +171,20 @@ code at `0x0805A000 + 11 = 0x0805A00B`.
 Leaving the address on top makes `twice` double that address.
 Compiling a call or a number must also leave the stack as it was.
 
-An address on the stack can stay the same while the bytes there
-change. Each time the loop reads a word, it reuses the
-[token buffer](reader.md#stop-at-the-right-byte).
+What if we leave an address on the stack on purpose? In both
+files below, `token` reads `hello` and leaves `1 TIB 5` on the stack.
+The first system call [writes five bytes](reader.md#crossing-into-the-kernel)
+from `TIB`. The second uses the byte count as the exit status.
 
-<details>
-<summary>Try printing the next word</summary>
-
-Run this file with the seed alone. The first line
-[writes five bytes](reader.md#crossing-into-the-kernel). The second
-uses the byte count as the exit status. Which five bytes will you see?
+Predict the five letters in each case. Save this first file as
+`plain.fth`.
 
 ```forth example=seed status=5 output=sysca
 1 token hello 0 0 0 4 syscall6
 0 0 0 0 0 1 syscall6
 ```
 
-`token` reads `hello` and leaves `1 TIB 5` on the stack. The loop
-reads `0 0 0 4 syscall6` one word at a time into that same buffer.
-By the time the write runs, the first five bytes spell **`sysca`**.
-
-Inside a definition the seed turns each number into instructions
-that push it when the word runs. Try a second file. Can the write
-finish before the loop reads another word?
+In `echo.fth` we put the write inside a definition.
 
 ```forth example=seed status=5 output=hello
 : echo 1 token 0 0 0 4 syscall6 ;
@@ -182,11 +192,25 @@ echo hello
 0 0 0 0 0 1 syscall6
 ```
 
-Once `token` reads `hello`, the code in `echo` pushes `0 0 0 4` and
-calls `syscall6` without reading another word. This file prints
-**`hello`**. Both files exit with status 5.
+Run `./seed-forth plain.fth` and `./seed-forth echo.fth` separately.
+Neither file prints a newline, so look just before the shell prompt.
+
+<details>
+<summary>Compare the five bytes at the moment of the write</summary>
+
+The first file prints **`sysca`**. After `hello`, the loop reads
+`0 0 0 4 syscall6` one word at a time into the same
+[token buffer](reader.md#stop-at-the-right-byte). The last word,
+`syscall6`, fills eight bytes. The saved count is still five.
+
+The second prints **`hello`**. The code in `echo` already contains
+instructions to push `0 0 0 4` and call `syscall6`. No one reads
+another token before the write. Both files exit with status 5.
 
 </details>
+
+The stack holds an address and a count. The letters live in a
+buffer that the next call to `token` can overwrite.
 
 <details>
 <summary>Source for lookup, immediate execution and compiling calls</summary>
@@ -282,6 +306,13 @@ EB 96                       ; jmp interpret (rel8 = 0x99 - 0x103)
 
 ### Where the first call lands
 
+Once the seed has compiled `twice`, the processor can reach `dup`
+without reading its name again. The call records how far to jump
+from the instruction that follows it.
+
+<details>
+<summary>Work out the seven bytes that reach dup</summary>
+
 Of the seven bytes in a compiled call, `6A 00` pushes the zero high
 half of the return cell. `E8` tells the processor to add the next
 four bytes, the **displacement**, to the address **after** the call.
@@ -300,6 +331,8 @@ Check by adding the displacement to `0x0805A012` and keeping the
 low 32 bits. If we computed it from `E8`, we would land five bytes
 too far into `dup`. Computing it from `push 0` would put us seven
 bytes past the target.
+
+</details>
 
 <details>
 <summary>Read those seven bytes from the running seed</summary>
@@ -326,12 +359,18 @@ then reading `1` gives 21. A non-digit ends the run with an error.
 
 In interpret mode the number stays on the stack. In compile mode
 the seed restores the stack after writing a **literal**, code that
-pushes the number when the definition runs.
+pushes the number when the definition runs. That's how `echo`
+gets `0 0 0 4` without reading any digits during the call.
+
+<details>
+<summary>Count the 15 bytes in a seed literal</summary>
 
 A five-byte call to the helper `dpush` saves the old top. The helper
 returns with a plain `ret`, so the call needs no `push 0`. Two
 five-byte instructions load the low half of the number into `eax`
 and the high half into `edx`. That makes 15 bytes in all.
+
+</details>
 
 <details>
 <summary>Source for decimal numbers and diagnostics</summary>
@@ -392,7 +431,8 @@ EB 88                       ; jmp interpret.bye (rel8 = 0xD4 - 0x14C)
 
 </details>
 
-Predict the exit status when you add a definition on line two.
+Back in `twice.fth`, add just one line. Will the last line
+still give the same exit status?
 
 ```forth example=seed status=18
 : twice dup + ;
@@ -400,9 +440,15 @@ Predict the exit status when you add a definition on line two.
 21 twice 0 0 0 0 0 1 syscall6
 ```
 
+<details>
+<summary>Follow the lookup on the last line</summary>
+
 Line two names a word `21`. On line three the search succeeds.
 That word pushes its compiled literal `9`, so `twice` gives **18**.
 
-The seed can look up a name and call the word in one pass. In the
-[library](library.md) we want to separate those steps. Once we
-have the code address on the data stack, how can we run the word?
+</details>
+
+Even a string of digits gets a chance to name a word. Keep the
+first line of `twice.fth` for the [library](library.md). This time
+we'll stop just after `find`. With a code address on the stack,
+how can we run the word?

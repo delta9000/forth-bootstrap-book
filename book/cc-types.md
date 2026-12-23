@@ -1,13 +1,41 @@
 # Why a number needs a type
 
-Suppose we have the instruction for dividing one 32-bit number
-by another. Can we use it for `84LL / 2`? The numbers are small.
-What are those two letters asking us to do?
+Add two letters to the number in `return 42;`. The source
+gets longer. Will the executable grow too?
+
+```c
+int main(void) { return 42LL; }
+```
+
+<details>
+<summary>Try both spellings with the same compiler</summary>
+
+After the [Bash setup](cc-first.md#set-up-the-file), use the
+`pair` step from the previous chapter. If you typed that
+version, use `build` without the name in both lines.
+
+```sh
+(
+  set -eu
+  printf '%s\n' 'int main(void) { return 42; }' | build pair
+  cp "$work/out" "$work/short"
+  printf '%s\n' 'int main(void) { return 42LL; }' | build pair
+  cmp "$work/short" "$work/out"
+)
+```
+
+Both files have 99 bytes and exit with 42. Even `cmp` stays
+silent. This step passes only the number to the instruction
+writer. To see why the letters matter, we'll need an operation
+that depends on the type.
+
+</details>
 
 ## Where do the letters go?
 
 In `int main(void) { return 42; }`, change `42` to `42LL`.
-The decimal loop stops at the first `L`, at byte 26. Why doesn't the parser get `LL` as a separate token?
+The decimal loop stops at the first `L`, at byte 26. Why doesn't
+the parser get `LL` as a separate token?
 
 Before calling the decimal loop, `cc-lex-number` saves the address
 of the `4`. When the loop returns, `cc-lex-number` reads the suffix
@@ -36,8 +64,8 @@ suffix, 42 fits a signed 32-bit `int`. The suffix `LL` selects
 | `return 42;` | `int` | `int` |
 | `return 42LL;` | `long long` | `int` |
 
-Our `pair,` only needs the value to choose a load. The next
-operation will need the type too. In `84LL / 2` the left
+Could we divide `84LL` by 2 with an instruction for two
+32-bit integers? The values fit. But in `84LL / 2` the left
 operand is a `long long`. C converts the right operand to
 `long long` before the division. Even though `main` returns
 `int`, that conversion back to `int` comes **after** the division.
@@ -71,13 +99,15 @@ the size of a pointer on this target.
 
 Multiply 15 by 65,536 and add zero pointer levels to get
 `0x000f0000`. That code gives a size of eight bytes. Our
-four-byte division instruction can't handle this operation.
+32-bit division instruction alone can't implement general
+64-bit division.
 
 </details>
 
 For `42`, keep two numbers straight. The type code is
 `0x00020000`. The value is 42. The [expression parser](cc-expressions.md)
 must remember the first while generating code for the second.
+We'll put that rule to work when we reach the division sign.
 
 ## Source for types and symbols
 

@@ -16,8 +16,13 @@ the full listings closed. Try each prediction before opening its answer.
 The short Forth excerpts show the decisions behind the examples. The
 full listings let you reconstruct the files that made them.
 
+For a short visit, [predict what two calls to the same file will print](book/boot.md),
+[find the byte the shell misses](book/cc-program.md#one-byte-the-shell-cannot-see)
+or [follow the call to `main` inside TinyCC](book/tinycc.md).
+Each question has a check you can do on paper.
+
 In the HTML book, choose **Step through** to predict the next move
-on the [return stack](book/seed.md#a-return-address-has-a-high-half-too),
+on the [first stack](book/start.md#read-the-stack) and the [return stack](book/seed.md#a-return-address-has-a-high-half-too),
 work out [where `execute` returns](book/library.md#where-should-execute-return)
 and track [which bytes the compiler reads and writes](book/cc-statements.md#who-consumes-the-semicolon).
 The complete tables also work on paper and with JavaScript disabled.
@@ -55,10 +60,22 @@ expressions, variables, loops and calls. The ten runnable Forth jobs
 reuse parts of the pinned compiler. At `main`, compare your first
 complete function with the bootstrap's output, byte for byte.
 
-You can type the definitions or extract any step from the book root.
-For example, `python3 tools/steps.py math` prints the job that handles
-`50 - 2 * 4`. The [first build](book/cc-first.md#set-up-the-file)
-shows how to compile and run it from inside `forth-bootstrap/`.
+To resume in a new Bash shell, start in `forth-bootstrap/` with the
+seed built, GNU diffutils and Python 3.11+ installed. You can go straight to
+[the expression parser](book/cc-expressions.md).
+
+```sh
+source ../tools/lesson.sh
+# For QEMU, run this line too
+# runner=(qemu-i386)
+printf '%s\n' 'int main(void) { return 50 - 2 * 4; }' | build math
+```
+
+Expect `157` and `exit 42`. `build math` extracts that step to the
+directory created by `lesson.sh`. `build` without a name uses your own Forth file.
+The [first chapter on C](book/cc-first.md#set-up-the-file) shows
+the whole helper and [where to resume each step](book/cc-first.md#pick-up-where-you-left-off).
+To inspect the job alone from the book root, run `python3 tools/steps.py math`.
 
 ## Check the edition
 
@@ -112,7 +129,8 @@ replays live-bootstrap or boots a kernel.
   raw bytes such as the call in `twice`. Refusals must
   report the specified code and line and leave no output file.
   Selected ELF offsets are checked against the worked traces. The
-  check compares all 226 bytes of the `return 42;` and `return 298;` files.
+  check compares all 226 bytes in each of the three files from
+  [the exit status puzzle](book/cc-program.md#one-byte-the-shell-cannot-see).
   Shell instructions and unmarked fragments are for the reader.
 - To test an edit before moving the pin, run
   `FORTH_BOOTSTRAP=/path/to/forth-bootstrap ./check.sh`. Update the

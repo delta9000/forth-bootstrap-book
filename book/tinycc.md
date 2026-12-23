@@ -1,18 +1,18 @@
 # Where the two builds agree
 
-In our one-line program and in the first TinyCC, the instruction
-that calls `main` starts at file offset `0x90`. The destination of
-that call depends on what the compiler writes before `main`.
+Our one-line C program takes **226 bytes**. The first TinyCC takes
+**975,624 bytes**. In both files the call to `main` starts at
+**`0x90`**. How can the call stay put when `main` moves?
+
+Try it on paper with one extra function before `main`. Then we'll
+find the call at that same offset in TinyCC.
 
 ## Move main by one function
 
-Keep our original line of C intact. Add a **wrapper**, a function
-that calls the original and does some work of its own.
-
-The first line declares a function called `app`. The directive
-`#define main app` tells the preprocessor to replace `main` with
-`app` from that point on. Which of the two functions spelled
-`main` will the entry routine call? What will the shell see?
+The last line is our original program. Above it we've added
+`setup` and a **wrapper**, a function that calls the original and
+does some work of its own. Predict the exit status. Which `main`
+does the entry routine call?
 
 ```c example=compiler status=43
 int app(void);
@@ -23,33 +23,47 @@ int main(void) { return setup() + app(); }
 int main(void) { return 42; }
 ```
 
-Work out the five bytes of the call at `0x90`. The compiler writes
-these functions back to back in source order. The declaration of
-`app` takes no space. The first function, `setup`, starts at `0xc0`.
-Like our [original function](cc-program.md#finish-a-call-after-writing-it),
-it takes 12 bytes for the prologue, 12 for the explicit return
-and 9 for the fallback return.
-
-The wrapper makes two calls of its own. Which one needs a
-[fixup in the arena](arena.md#reserving-space-for-the-compiler)?
+The first line declares `app`. The preprocessor replaces `main`
+with `app` only **after** it sees `#define main app`.
 
 <details>
-<summary>Check the names and the calls</summary>
+<summary>Check the exit status</summary>
 
 The first `main` keeps its name. The preprocessor renames the
 second one to `app`. The entry routine calls the wrapper, which
 adds the 1 from `setup` to the 42 from `app`. The shell sees **43**.
 
-`setup` occupies 33 bytes, or `0x21`. The wrapper starts at
-`0xc0 + 0x21 = 0xe1`. Measure from the byte after the call,
-`0x95`. The distance is `0xe1 − 0x95 = 0x4c`, so the five bytes
-are `e8 4c 00 00 00`. A distance of `0x51` means you measured
-from the start of the call.
+</details>
 
-Inside the wrapper, the compiler already knows the address of
+Now predict the five bytes at `0x90`. Start with our
+[original call](cc-program.md#finish-a-call-after-writing-it),
+`e8 2b 00 00 00`. How much farther must it reach?
+
+The compiler writes functions back to back in source order. The
+declaration of `app` takes no space. At `0xc0`, `setup` takes 12
+bytes for the prologue, 12 for the explicit return and 9 for the
+fallback return.
+
+<details>
+<summary>Check the distance to the wrapper</summary>
+
+`setup` occupies 33 bytes, or `0x21`. Add that to the old distance
+and you get `0x2b + 0x21 = 0x4c`. The call is **`e8 4c 00 00 00`**.
+
+Check it a second way. The wrapper starts at `0xc0 + 0x21 = 0xe1`.
+Measure from the byte after the call, `0x95`. The distance is
+`0xe1 − 0x95 = 0x4c`. If you got `0x51`, you measured from the
+start of the call.
+
+</details>
+
+<details>
+<summary>Which call inside the wrapper needs a fixup?</summary>
+
+The compiler already knows the address of
 `setup`. For `app` it has only a declaration. It records the place
-to patch, then fills in the distance when it reaches the renamed
-function.
+to patch [in the arena](arena.md#reserving-space-for-the-compiler),
+then fills in the distance when it reaches the renamed function.
 
 </details>
 
@@ -85,8 +99,8 @@ exit 43
 
 ## Change the input, keep the compiler
 
-Compare the call to `main` in all three files. Where does the
-last call land?
+Read the last row. Start at `0x95` and add the distance in the
+four bytes after `e8`. Where does TinyCC's call land?
 
 | Executable | File size | Call at `0x90` |
 |---|---:|---|
@@ -107,18 +121,17 @@ first TinyCC.
 
 </details>
 
-The TinyCC job loads the same Forth compiler. Its driver calls
-`cc-native-program`, just as [`tool-main` did](load.md#where-does-compilation-end).
-That word writes the entry routine first. The compiler records the
-address of `main` when it finds the definition and fills in the call
-distance after parsing the whole file.
+Why does the call stay put? All three jobs use the same Forth
+compiler. [`cc-native-program`](load.md#where-does-compilation-end)
+writes the entry routine **first**. The compiler records the address
+of `main` when it finds the definition. After it reads the whole
+file it fills in the four bytes after `e8`.
 
-The new input, `tinycc/direct-input.c`, includes `mes-libc.c` first
-and TinyCC's `tcc.c` second. The first file supplies the parts of
-GNU Mes 0.28's C library TinyCC needs. It starts by including
-`tinycc/mes-libc-native.c`, where this project replaces the Mes
-startup code. That file defines several functions before `main`.
-Look for the wrapper in its last seven lines.
+Which `main` did we just find? In `tinycc/direct-input.c`,
+`mes-libc.c` comes before TinyCC's `tcc.c`. It supplies the parts of
+GNU Mes 0.28's C library TinyCC needs. It begins by including our
+startup code, `tinycc/mes-libc-native.c`. After several functions,
+that file ends with these seven lines.
 
 ```c
 int
@@ -213,8 +226,8 @@ tcc-main
 
 ## The first job on the full disk
 
-The guest builds the TinyCC we just inspected on its last call to
-Forth. What has to happen first?
+We've seen the file Forth writes on its **last** job. To see how
+the guest gets there, go back to the first job.
 
 Return to [the kernel that Forth built](boot.md#one-word-on-both-sides-of-the-kernel).
 On the short disk, the kernel ran `/answer.fth` twice. On the full
@@ -230,9 +243,18 @@ and calls `resume`. That word opens the file named by argument 1,
 `/boot/start.fth`. Now `start-files` sees the argument list and
 switches `key` to file input.
 
-The job in that file loads the compiler and builds `/x86/bin/kaem`,
-the command runner on the second line. Before the compiler reads C,
-it clears a table used to look up macros. Here is the loop from
+The first command **builds the program on the second line**.
+The job in `/boot/start.fth` loads the C compiler and builds
+`/x86/bin/kaem`, a command runner.
+
+As the compiler loads, it calls the same `cell[]` that helped
+the assembler write `D8`. Now it needs the address of each entry
+in a table of macros.
+
+<details>
+<summary>Follow cell[] from the assembler into the first job</summary>
+
+Before the compiler reads C, it clears the table. Here is the loop from
 `cc/040-cc-prep.fth`. Each bucket holds the start of a list, or zero
 if the bucket is empty.
 
@@ -246,17 +268,10 @@ cc-macro-hash-reset
 
 The last line runs the loop as the compiler loads. The loop keeps
 the bucket number on the stack. `0 over`
-puts a zero and a copy of the number above it. Then **the same
-`cell[]` that helped write `D8`** computes the address for `!`.
+puts a zero and a copy of the number above it. Then `cell[]`
+computes the address for `!`.
 If the first bucket starts at `0x86D8521`, which address will
 the loop clear next?
-
-<details>
-<summary>Check the second bucket</summary>
-
-Bucket 1 starts eight bytes later at **`0x86D8529`**.
-
-</details>
 
 On the [full build](#reproduce-the-boot), `python3 boot/trace.py`
 follows the same call from `cell[]` at `0x305B3` to `+` at `0x7D83`.
@@ -271,6 +286,10 @@ kaem     0x86d8521 + 8 * 0 = 0x86d8521
          0x86d8521 + 8 * 1 = 0x86d8529
 ```
 
+Bucket 1 starts eight bytes later at **`0x86D8529`**.
+
+</details>
+
 ### Count the calls in the full build
 
 After the first job, `runs` holds 1. The second shell command
@@ -281,7 +300,8 @@ that script adds one to `runs`. Argument 1 still names
 before it can build `kaem` again. Each job loads the compiler afresh.
 
 Count one call for `kaem`, eleven for the installed tools and one
-for TinyCC. That makes 13. Which two tools do we have to build twice?
+for TinyCC. That makes 13. The last row says 15. Find the two
+tools we build twice. What do we gain on the first pass?
 
 | `runs` | What Forth builds |
 |---|---|
@@ -293,22 +313,38 @@ for TinyCC. That makes 13. Which two tools do we have to build twice?
 | 14 | `checksum-transcriber` |
 | 15 | `/usr/bin/tcc-mes`, the first TinyCC |
 
+<details>
+<summary>Account for the two extra jobs</summary>
+
 We need `simple-patch` to change the source of `ungz` and `untar`.
 But the source of `simple-patch` is inside an archive. The two
-early copies unpack it. That brings us to **15 calls** in all.
+early copies unpack it. Jobs 9 and 10 make job 11 possible.
+Job 11 gives us the tool we need for jobs 12 and 13.
 
-The tools check, unpack and prepare three source archives.
-On the last call, Forth compiles TinyCC
-(`tcc-0.9.26-1147-gee75a10c`) with the Mes library. Now `kaem`
-can run that compiler, `tcc-mes`, to build `tcc-boot0`. Each
-TinyCC builds the next one.
+</details>
+
+The tools check, unpack and prepare three source archives. On
+**job 15**, Forth compiles TinyCC (`tcc-0.9.26-1147-gee75a10c`)
+with the Mes library. The result is the 975,624-byte `tcc-mes`.
+
+**Pause at job 15.** We have a working C compiler. When you
+[pick up here](#compare-the-right-files), ask which compiler
+builds the next one and whether `runs` will change again.
+
+## Compare the right files
+
+With `runs` at 15, `kaem` runs `tcc-mes` to build `tcc-boot0`.
+Each TinyCC builds the next one.
 
 ```text
 Forth → tcc-mes → tcc-boot0 → tcc-boot1 → tcc-boot2
 ```
 
-The script installs `tcc-boot2` as `tcc`. Why does `runs` still
-hold 15? None of those later compilations calls Forth.
+The script installs `tcc-boot2` as `tcc`. The counter stays at 15
+because none of those later compilations calls Forth.
+
+<details>
+<summary>How the host checks the final count</summary>
 
 At the end, the guest exports the results. This time it **reads**
 `/seed-forth`. Reading file 4 copies the resident dictionary
@@ -318,7 +354,7 @@ checks that it holds 15. The snapshot leaves out the last job's
 definitions and the sector itself. Even the `+` that `cell[]`
 calls is outside those bytes.
 
-## Compare the right files
+</details>
 
 We built `tcc-mes` with Forth and supplied our own startup and
 system call code. The live-bootstrap project builds its first
@@ -330,12 +366,15 @@ without rerunning MesCC.
 From `tcc-mes` onward both builds follow the compiler stages in
 `steps/tcc-0.9.26/pass1.kaem`.
 
-**Read across each row** to compare the two routes. The table
-shows the first eight hex digits of each SHA-256 digest from
-`tinycc/README.md`. The last column names the reference used for
-each full 64-digit check. A **pin** is an expected digest recorded
-in advance. Where do the digests first agree? Which two compilers
-produced that pair of files?
+Before you look, predict where the builds first agree. Could
+two different copies of `tcc-boot0` write identical files?
+
+**Read across each row.** Find the first matching pair. Then
+look one row up to identify the compilers that made those files.
+The table shows eight digits of each SHA-256 digest from
+`tinycc/README.md`. The host checks all 64 digits against the
+reference in the last column. A **pin** is an expected digest
+recorded in advance.
 
 | File in `/usr/bin` | Forth route | Published by live-bootstrap | Reference for the Forth route |
 |---|---|---|---|
@@ -358,27 +397,14 @@ the message our compiler prints for [error 131](cc-expressions.md#two-other-ways
 The compiler would still give us the same 226 bytes for `return 42;`
 because that program never needs the error message. Likewise, two
 builds of `tcc-boot0` can agree on this job and disagree on another.
+The routes share sources, build commands and a target, so they
+could also share a defect.
 
 **Read down one column** and the digest changes again. The
 script now uses `tcc-boot1` to rebuild the startup code and C
 library, then to compile TinyCC again. With a new compiler and
 freshly built libraries, the next build can produce different
 bytes. Both routes agree on that result too.
-
-Which files does the host check after the boot?
-
-- The first two files must match this project's own pins in
-  `tests/pins/tinycc.sha256`. A change to `tcc-boot0` fails the
-  check even if the final `tcc` still matches.
-- The last two compilers and six installed startup and library files
-  must match live-bootstrap's published digests. These six files
-  come from the final compiler. It builds five as `tcc-boot2`, then
-  builds `libgetopt.a` under its installed name, `tcc`.
-- Another 21 tools and intermediate files have local pins. That
-  makes 23 local checks and eight published ones.
-- The **remaining file** of the 32 exports,
-  `/seed-forth`, holds the resident dictionary on the direct boot.
-  The host checks it against `resident.bin` in `boot/pins.sha256`.
 
 Suppose `tcc-boot1` already has the digest of the final `tcc`,
 and the final `tcc` still matches. Does the check pass?
@@ -394,12 +420,36 @@ features enabled.
 
 </details>
 
+<details>
+<summary>Account for all 32 files the host checks</summary>
+
+- The first two files must match this project's own pins in
+  `tests/pins/tinycc.sha256`. A change to `tcc-boot0` fails the
+  check even if the final `tcc` still matches.
+- The last two compilers and six installed startup and library files
+  must match live-bootstrap's published digests. These six files
+  come from the final compiler. It builds five as `tcc-boot2`, then
+  builds `libgetopt.a` under its installed name, `tcc`.
+- Another 21 tools and intermediate files have local pins. That
+  makes 23 local checks and eight published ones.
+- The **remaining file** of the 32 exports,
+  `/seed-forth`, holds the resident dictionary on the direct boot.
+  The host checks it against `resident.bin` in `boot/pins.sha256`.
+
+</details>
+
+**Pause at the first agreement.** Two different copies of
+`tcc-boot0` produced matching `tcc-boot1` files. To check that
+result yourself, [run the boot](#reproduce-the-boot). To finish
+on paper, [draw the path from memory](#rebuild-the-path-from-memory).
+
 ## Reproduce the boot
 
 Start in the pinned `forth-bootstrap/` checkout on x86-64 Linux
 with Python 3, Bash, Git, GNU binutils, coreutils, `curl` and QEMU
-system emulation. Allow 4 GiB for the guest. Here's the full path
-from the Forth sector to TinyCC.
+system emulation. Allow 4 GiB for the guest. **Save any previous
+results you want to keep.** The build removes and recreates
+`build-out/boot/tinycc/`, including its logs and exports.
 
 ```sh
 git submodule update --init vendor/stage0-posix vendor/mescc-tools
@@ -416,7 +466,9 @@ Compare the first four lines of `export.sha256` in that directory
 with the first four in `published.sha256`. The first two pairs
 should differ and the last two should match.
 
-Now give your new compiler the example we gave the boot sector.
+In the [sector exercise](boot.md#what-can-one-sector-do) we
+doubled 21 in Forth. Give the installed `tcc` the same calculation
+in C. Where will the system call that ends this program come from?
 
 ```c
 int twice(int n) { return n + n; }
@@ -424,10 +476,15 @@ int main(void) { return twice(21); }
 ```
 
 With QEMU user emulation installed, run `python3 tests/tinycc/answer.py`
-on your own successful build. The script checks the six files it
+on your own successful build. This part runs on the host with
+your permissions. The script checks the six files it
 needs against the published digests, then runs the guest's TinyCC
-under `qemu-i386`. It links the program with the guest's startup
-files and libraries. Look for `guest TinyCC: twice(21) exited 42`.
+under `qemu-i386`. TinyCC links our functions with the guest's
+startup files and libraries. The script runs the resulting program
+under `qemu-i386` too. Look for `guest TinyCC: twice(21) exited 42`.
+
+<details>
+<summary>Catch the first TinyCC in memory before Forth writes it</summary>
 
 For a separate run with breakpoints, try `python3 boot/trace.py`.
 It follows `cell[]` through the assembler and all fifteen jobs.
@@ -437,6 +494,8 @@ Remember its stack effect, `( fd address count -- result )`?
 Before the kernel writes a byte, the debugger can read the count
 and the address of the whole executable from the stack. It hashes
 those 975,624 bytes in memory. Look for `92d11438` again.
+
+</details>
 
 <details>
 <summary>Compare with the Linux exercises or the default builder-hex0 boot</summary>
@@ -537,10 +596,6 @@ include tinycc/tool-compile.fth
 
 </details>
 
-Agreement is evidence about the files we checked. The Forth and
-MesCC routes share sources, build commands and a target, so they
-could share a defect.
-
 ## Rebuild the path from memory
 
 Start with the 512-byte Forth sector. Draw the steps that lead
@@ -565,8 +620,19 @@ The job loads and runs those definitions in the same process.
 
 </details>
 
-The first 512 bytes could already double 21. In all fifteen jobs
-we watched `cell[]` call the same `+` that added 21 to itself.
-The last job used that dictionary to build our first TinyCC.
-Two builds later, the digest of `tcc-boot1` matches the one
+On the full boot, `cell[]` called the sector's `+` in all fifteen
+jobs. That's the `+` we used to double 21 in the sector exercise.
+The last job built our first TinyCC.
+Two builds later, the digest of `tcc-boot1` matched the one
 live-bootstrap published.
+
+Back to [our first question](start.md). Where did the system
+call go? In the 226-byte program, `main` returned to
+[`0x95` in the entry routine](cc-program.md#start-the-executable).
+That routine handed 42 to Linux. We could move `main` and still
+come back to the same place.
+
+In our last program, the startup code and C library that TinyCC
+linked in handle the exit. All `main` has to do is return the
+value of `twice(21)`. The program exits with **42**. The test
+script receives that number and exits with zero to report success.

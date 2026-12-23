@@ -1,20 +1,31 @@
 # Six bytes to load 42
 
-When we write `50 - 2 * 4`, the processor will need to keep
-more than one number. Before we can save a value, we need
-to decide how much space one value takes. Our `load,` fills
-just `eax`. What if a C value takes eight bytes?
+The old load took five bytes. Now we want to put 42 in
+two registers. Where does the sixth byte go?
+
+After the [Bash setup](cc-first.md#set-up-the-file), look at
+the first six bytes of instructions.
+
+```sh
+printf '%s\n' 'int main(void) { return 42; }' > "$work/answer.c"
+build pair < "$work/answer.c"
+od -An -tx1 -j84 -N6 "$work/out"
+```
+
+Expect **99 bytes**, status 42 and `b8 2a 00 00 00 99`.
+The first five bytes still load 42 into `eax`. The last
+byte, hex `99`, is an entire instruction.
 
 ## Carry a value in two registers
 
-An `int` occupies four bytes in memory. Why give 42 two registers?
-This compiler keeps integer expression results in a 64-bit pair so
-the same instructions can add two `int` values or two `long long`
-values. In `edx:eax`, `edx` holds the high 32 bits and `eax` the low 32.
+An `int` occupies four bytes in memory. This compiler keeps
+integer expression results in an eight-byte pair so the same
+instructions can add two `int` values or two `long long` values.
+In `edx:eax`, `edx` holds the high 32 bits and `eax` the low 32.
 
-For 42 we can load `eax` and let the processor fill in `edx`.
-The i386 instruction `cdq` copies the sign bit of `eax` into every
-bit of `edx`. This is **sign extension**. It takes one byte, `99` in hex.
+That extra instruction, `cdq`, copies the sign bit of `eax`
+into every bit of `edx`. This is **sign extension**. For 42
+the sign bit is zero, so the pair holds `00000000:0000002a`.
 
 ```forth excerpt=cc/090-cc-emit.fth lines=245-247
 : cc-emit-mov-edx:eax-imm32
@@ -22,11 +33,8 @@ bit of `edx`. This is **sign extension**. It takes one byte, `99` in hex.
   x{ 99 } ;                                       \ cdq
 ```
 
-In the comment, `imm32` stands for a 32-bit **immediate**, a value
-stored in the instruction itself. The byte `b8` tells the processor
-to load the next four bytes into `eax`.
-
-Follow `b8` through three steps.
+<details>
+<summary>Follow b8 from the Forth dictionary to the processor</summary>
 
 1. **Load the compiler.** The word `x{` uses the
    [same hex reader as `c{`](control.md#where-the-bytes-go).
@@ -38,15 +46,19 @@ Follow `b8` through three steps.
    takes it and writes `2a 00 00 00`, least significant byte first.
    The last call to `cc-emit-byte` appends `99`, leaving `cc-out-pos`
    at `0x5a`.
-3. **Run the executable.** The processor reads `b8 2a 00 00 00` as
-   “load 42 into `eax`.” The sign bit is zero, so `cdq` clears `edx`.
-   The pair holds `00000000:0000002a`.
+3. **Run the executable.** The processor reads `b8` and loads
+   the next four bytes (the `imm32` in the comment) into `eax`.
+   Then `cdq` clears `edx`.
+
+</details>
 
 ## When does the short load work?
 
-Try the same steps with 2³¹, or 2,147,483,648. We want
-`00000000:80000000`. The sign bit of `eax` is one, so `cdq` would
-give us `ffffffff:80000000`. How does the compiler spot the problem?
+Try 2³¹, or 2,147,483,648, on paper. We want
+`00000000:80000000`. What would `cdq` put in the high half?
+
+The sign bit of `eax` is one, so we'd get `ffffffff:80000000`.
+The compiler needs a way to spot that first troublesome value.
 
 ```forth excerpt=cc/090-cc-emit.fth lines=258-263
 : cc-emit-mov-edx:eax-int
@@ -60,20 +72,31 @@ give us `ffffffff:80000000`. How does the compiler spot the problem?
 The full parser treats a leading minus as a separate operator, so the
 literal itself is nonnegative. `dup` saves a copy for the load.
 Unsigned division by 2³¹ gives zero exactly when the value fits
-in the range of a signed 32-bit integer. For both `42` and `42LL`,
-the quotient is zero and the `else,` branch writes the same six bytes.
+in the range of a signed 32-bit integer. For 42 the quotient
+is zero, so the `else,` branch writes the short load.
 
-For 2³¹ the quotient is one. `cc-emit-mov-edx:eax-imm64` writes
-two five-byte instructions. The first, `b8 00 00 00 80`, loads
-the low half into `eax`. The second, `ba 00 00 00 00`, loads
-zero into `edx`.
+For 2³¹ the quotient is one. `cc-emit-mov-edx:eax-imm64`
+loads each half separately, at five bytes apiece.
+
+<details>
+<summary>Check the ten bytes for 2³¹</summary>
+
+```sh
+printf '%s\n' 'int main(void) { return 2147483648; }' | build pair
+od -An -tx1 -j84 -N10 "$work/out"
+```
+
+Look for `b8 00 00 00 80` to load the low half into `eax`
+and `ba 00 00 00 00` to load zero into `edx`. We need the
+bytes here because the exit status can't show us `edx`.
+
+</details>
 
 ## Replace the action of expression
 
-Layer 090 supplies the instruction writers. They use the type
-rules in 060. We'll also load 070 for the name table that the
-expression parser will need. Only the action of `expression`
-changes in our parser.
+Keep `result,` and install a new action for `expression`.
+The instruction writers in 090 use the type rules in 060.
+We'll also load 070 for the name table the parser will need.
 
 ```forth step=pair
 include cc/060-cc-types.fth
@@ -88,19 +111,12 @@ include cc/090-cc-emit.fth
 simple
 ```
 
-```sh
-python3 ../tools/steps.py pair > "$work/cc.fth"
-printf '%s\n' 'int main(void) { return 42; }' > "$work/answer.c"
-build < "$work/answer.c"
-od -An -tx1 -j84 -N6 "$work/out"
-```
+If you're typing along, repeat the opening example with
+`build` in place of `build pair`. The run line is unchanged.
+`finish-file` already adjusts both sizes for the extra byte.
 
-Expect **99 bytes**, status 42 and `b8 2a 00 00 00 99`.
-The extra byte gives us the high half. Our existing
-`finish-file` already knows how to adjust both sizes.
-
-If 42 and `42LL` use identical loads, how could they ever
-make a difference? [Give the number a type](cc-types.md).
+What if the number ends in two letters, as in `42LL`? Let's
+[find out what the lexer keeps](cc-types.md).
 
 ## Source for the executable format and instructions
 

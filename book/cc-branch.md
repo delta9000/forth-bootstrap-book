@@ -1,8 +1,6 @@
 # How far should we jump?
 
-Our `basic` stops at `if`. It knows how to compile each
-statement inside the braces. How can it arrange to skip a
-whole block if the first `x` holds zero?
+Both returns say `return x;`. Can they give different answers?
 
 ```c example=compiler status=7
 int main(void) {
@@ -12,25 +10,59 @@ int main(void) {
 }
 ```
 
+**Predict two exit statuses.** Try the program as written,
+then start the first `x` at zero. Which declaration goes with
+each return?
+
+Use the [Bash setup](cc-first.md#set-up-the-file) and save the C
+above in `"$work/test.c"`.
+
+```sh
+build branch < "$work/test.c"
+```
+
+Change 42 to zero in the file and build again. Keep either
+file for the byte trace. The test and jump occupy the same
+twelve bytes in both.
+
+<details>
+<summary>Check the two runs</summary>
+
+The original program gives 296 bytes and `exit 7`. Starting
+at zero gives `exit 0`. We never reach the inner declaration.
+
+</details>
+
 ## Find the visible declaration
 
 When we reach `if (x)` only the outer `x` has a slot.
 The new scope at `{` lets the inner `x` hide the first one.
+For the first return, `cc-sym-find` finds slot 1. At `}`,
+`cc-scope-pop` removes the new name, so the final return reads
+slot 0. Both returns go into the executable.
+
+<details>
+<summary>How does the lookup pick the inner name?</summary>
+
 The compiler groups names into lists by a number computed from
 their spelling. Both copies of `x` go into the same list.
 `cc-sym-find` searches it from newest to oldest, comparing
-length and bytes. It finds slot 1 for the first return.
-At `}`, `cc-scope-pop` removes the new name, so the final
-return reads slot 0. Both returns go into the executable.
+length and bytes. The inner declaration matches first.
+
+</details>
 
 ## Skip one statement
 
-For zero, the jump must land on the outer `return`. How far
-away is it? Let's have the compiler write the inner block once
-and count the bytes.
+Our `basic` stops at `if`. It can already compile the statements
+inside the braces. For zero, we need a jump that lands on the
+outer `return`. How far away is it? Let's have the compiler
+write the inner block once and count the bytes.
 
 Our first word, `skip-if-zero`, compiles the condition in
 parentheses and leaves room in the jump for the count.
+
+If you're typing along, remove the final `compile-file` before
+adding these definitions.
 
 ```forth step=branch
 : skip-if-zero  ( -- patch )
@@ -56,15 +88,10 @@ parentheses and leaves room in the jump for the count.
 compile-file
 ```
 
-Use the [build function](cc-first.md#try-it) in the same shell.
-Save the C example above in `"$work/test.c"`.
+To try [both inputs](#how-far-should-we-jump) with your own
+version, use `build < "$work/test.c"` each time.
 
-```sh
-python3 ../tools/steps.py branch > "$work/cc.fth"
-build < "$work/test.c"
-```
-
-Expect 296 bytes and `exit 7`. There are two decisions here. Forth's `if,` asks whether the
+There are two decisions here. Forth's `if,` asks whether the
 token is the keyword `if`. When it is, we compile the condition.
 Later, when the program runs, the processor will decide whether
 to skip the block.
@@ -99,12 +126,12 @@ The next free byte is now at `0x110`. We still have `0xed` on
 the stack.
 
 The processor measures from the end of the jump. Add four to
-the saved offset to get that starting point.
+the saved offset to get that starting point. Can you recover
+the distance in the table?
+
 `cc-patch-rel32-to-here` writes
 `0x110 − (0xed + 4) = 0x1f` into the four bytes, low byte first.
-That gives us 31 bytes of code inside the braces.
-With 42 in `x` the program enters the block and returns 7.
-Change 42 to zero and the jump takes us to the outer return,
-which gives us zero.
 
-What if the body has to [run more than once](cc-loop.md)?
+With 42 in `x` we run all 31 bytes inside the braces and
+return 7. With zero we skip those bytes and read the outer
+`x`. What if the body has to [run more than once](cc-loop.md)?

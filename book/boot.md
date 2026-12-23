@@ -1,13 +1,55 @@
 # The library survives the boot
 
-Run the same Forth program twice. The first time it prints 42.
-The second time it prints 44. Where can it keep a counter if the
-kernel clears the program's memory between calls?
-
 On the [direct boot](start.md#the-whole-bootstrap-on-one-page),
-Forth builds the kernel. We'll follow one word from the library,
-`cell[]`, as it helps assemble a machine instruction. Then we'll
-find it again in the program that prints the two numbers.
+Forth builds the kernel. Then the kernel asks Forth to run
+the same file twice, clearing the job's memory between calls.
+
+```text
+/seed-forth /answer.fth
+/seed-forth /answer.fth
+```
+
+Will it print the same number twice? Each time, `boot/answer.fth`
+builds a fresh table and reads one cell from it.
+
+```forth excerpt=boot/answer.fth lines=3-5
+: twice dup + ;
+create answers  21 twice ,  22 twice ,
+runs @ 1- answers cell[] @
+```
+
+On the first call, `runs @` gives 1. What will the second call
+print if `runs @` gives 1 again? What if it gives 2?
+Predict the index each time.
+
+With the [QEMU setup from the first chapter](start.md#the-whole-bootstrap-on-one-page),
+run this command **once** from `forth-bootstrap/`. Both calls
+happen on the same boot. Look for the number after each
+`/answer.fth` on the console.
+
+```sh
+python3 boot/build.py --run
+```
+
+<details>
+<summary>Check the two calls, with or without QEMU</summary>
+
+The commas store 42 and 44 in consecutive cells. On the first
+call, `runs @ 1-` gives 0, so the program reads the cell at
+`answers` and prints **42**. On the second it gives 1, so the
+program reads eight bytes farther on and prints **44**. If the
+counter started over with each job, we'd see 42 twice.
+
+</details>
+
+Where can Forth keep a counter if the kernel clears the job's
+memory? For a short session, [follow the counter](#what-survives-a-second-call)
+and stop when you can explain why `runs` and `answers` have
+different lifetimes.
+
+The C compiler will need the library too. Can a new job still
+call the words that built the kernel? We'll trace one call
+from the library's `cell[]` to the boot sector's `+`.
 
 ## What starts the machine?
 
@@ -423,14 +465,14 @@ Two files extend the sector's dictionary. `boot/primitives.fth`
 uses `c,` to write machine code for words such as `*` and `syscall6`.
 `boot/reader.fth` supplies `key`, `token` and `find`.
 
+<details>
+<summary>How text on disk adds machine instructions to the dictionary</summary>
+
 How much machine code do we need to check? Beyond the 512 bytes
 in the sector, these two files and `boot/resume.fth` spell out
 297 instruction bytes as numbers. The library and compiler add
 more. The test at the end of this chapter assembles the instruction
 comments and compares the result with those 297 bytes.
-
-<details>
-<summary>How text on disk adds machine instructions to the dictionary</summary>
 
 Look at `: code: : 0 state ! ;`. The first `:` defines `code:`.
 The second compiles a call to the sector's `:`. Later, `code: c@`
@@ -694,6 +736,10 @@ back through the library all the way to the words in the sector.
 
 ## One word on both sides of the kernel
 
+We used `cell[]` to pick a number from a table. Before the kernel
+starts, the assembler uses that same arithmetic to put a register
+number into an instruction.
+
 Find `eax ebx mov,` in `boot/kernel.fth`. It tells the assembler to
 write an instruction that copies EBX into EAX. Here are the words
 that do the work, from the library and `boot/x86.fth`.
@@ -720,7 +766,13 @@ this table are hexadecimal.
 
 The assembler in `boot/assemble.fth` gives `c,` its own output
 cursor. The bytes `89 D8` go into the kernel. The dictionary
-stays intact. When a jump needs a label farther ahead, the first
+stays intact. Once the kernel is ready, Forth starts it at
+**`0x7E00`**.
+
+<details>
+<summary>How Forth fills in the jumps and starts the kernel</summary>
+
+When a jump needs a label farther ahead, the first
 pass records label addresses. `resolve` in `boot/passes.fth` resets
 the cursor and rewinds the input to the kernel text. On the second
 pass the assembler can calculate every jump distance.
@@ -730,7 +782,9 @@ reaches `boot/gate.fth` and writes a short routine at `0xA100`.
 The last two words, `gate execute`, call that address. The routine
 switches back to real mode so the kernel can use the BIOS, sets up
 a stack, restores the boot drive number in `dl` and jumps to the
-kernel at **`0x7E00`**.
+kernel at `0x7E00`.
+
+</details>
 
 How can the kernel call back into the Forth that built it?
 Before assembly, `boot/resume.fth` saved the address of `enter` at
@@ -740,24 +794,24 @@ a function pointer in C. It jumps to `enter` without loading the
 854-byte ELF from the Linux exercises.
 
 The kernel reads files and commands from sector 257 onward.
-For this experiment the disk asks it to run
-
-```text
-/seed-forth /answer.fth
-/seed-forth /answer.fth
-```
-
-Each time, `enter` passes the argument list to Forth and calls
-`resume`. Before it opens `/answer.fth`, `resume` has some work to do.
+That's where it finds our two calls to `/seed-forth`.
 
 ## What survives a second call?
 
-The kernel has cleared the job's working memory. Suppose the
-previous job [installed faster words](arena.md#which-definition-is-in-use)
-there. The library would still contain jumps into cleared memory.
-So `resume` first restores the bytes those jumps replaced.
+Each time the kernel runs `/seed-forth /answer.fth`, it jumps to
+`enter`. This word passes the argument list to Forth and calls
+`resume`. The kernel has cleared the job's working memory but
+left the dictionary it inherited from Forth in place. We call
+the words that stay in memory **resident**.
 
-Then `resume` puts the saved link back at the head of the dictionary.
+Keeping the library creates a problem. Suppose the
+previous job [installed faster words](arena.md#which-definition-is-in-use)
+in its working memory. The library would still contain jumps
+into cleared memory. So `resume` first restores the bytes
+those jumps replaced.
+
+Before assembly, Forth saved a link to the newest resident word.
+Now `resume` puts that link back at the head of the dictionary.
 That takes the assembler and any previous job's words out of the
 search. New definitions start at `0x0805A000` and link back to the
 resident words at `0x30000`.
@@ -767,34 +821,10 @@ at zero. On each call, `resume` opens the file named by argument 1
 and adds one to `runs`. Now `start-files` sees the argument list and
 switches `key` to file input.
 
-Here's the puzzle. The job in `boot/answer.fth` defines `twice`
-and builds a fresh table on every call. How does it pick a
-different entry the second time?
-
-```forth excerpt=boot/answer.fth lines=3-5
-: twice dup + ;
-create answers  21 twice ,  22 twice ,
-runs @ 1- answers cell[] @
-```
-
-Predict the index each time. From `forth-bootstrap/`, use
-Python 3, GNU binutils for x86 and `qemu-system-x86_64`. Allow
-4 GiB for the guest.
-
-```sh
-python3 boot/build.py --run
-```
-
-<details>
-<summary>Check the two calls</summary>
-
-The commas store 42 and 44 in consecutive cells. On the first
-call, `runs @ 1-` gives 0, so the program reads the cell at
-`answers` and prints **42**. On the second it gives 1, so the
-program reads eight bytes farther on and prints **44**. If the
-counter started over with each job, we'd see 42 twice.
-
-</details>
+So the second job defines `twice` again and builds a fresh
+`answers` table. By the time it reads `runs`, the same cell
+that held 1 now holds 2. That's how `runs @ 1-` picks the
+second entry.
 
 <details>
 <summary>Follow the counter in the two source files</summary>
@@ -904,7 +934,10 @@ bytes of `cell[]` at **`0x305B3`** and follows its final call to
 those instructions to encode a register. The program uses them
 to find a number.
 
-What would change if the job loaded a whole C compiler? The library
-would stay where it is. The compiler's definitions would belong to
-that job, just like `twice` and `answers`. Let's [build the first few bytes](cc-first.md)
-on Linux, where we can inspect them before we run them.
+Suppose the next job loads our C compiler. Its definitions will
+belong to that job, just like `twice` and `answers`. It can call
+the resident `cell[]` as it writes a new executable.
+
+What goes into that file if all the program does is return 42?
+Let's [build the first few bytes](cc-first.md) on Linux, where
+we can inspect them before we run them.

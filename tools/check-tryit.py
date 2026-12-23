@@ -126,12 +126,12 @@ def check_trace(page, image):
             raise ValueError(f"expected {hex_bytes} at file offset {offset:#x}")
 
 
-def check_pair(original, variant):
-    # 298 = 42 + 256. The high byte of the low word is invisible to the shell.
+def check_pair(original, variant, groups=1):
+    # Each additional group of 256 adds one to the second byte of the immediate.
     expected = bytearray(original)
-    expected[0xce] = 1
+    expected[0xce] = groups
     if variant != expected:
-        raise ValueError("return 298 must change only the byte at 0xce from 00 to 01")
+        raise ValueError(f"return {42 + 256 * groups} must change only the byte at 0xce to {groups:02x}")
 
 
 def required_cases(cases):
@@ -142,7 +142,7 @@ def required_cases(cases):
         for kind, pages in (
             ("seed", ["start", "seed", "seed", "reader"] + ["compiler-loop"] * 5),
             ("library", ["library"] * 3 + ["control"] * 4 + ["arena"] * 3),
-            ("compiler", ["load", "cc-prep", "cc-expressions", "cc-program", "cc-locals",
+            ("compiler", ["load", "cc-prep", "cc-expressions", "cc-program", "cc-program", "cc-locals",
                           "cc-branch", "cc-loop", "cc-functions", "cc-memory", "tinycc"]),
         ) for page in pages
     )
@@ -243,6 +243,7 @@ def main():
         return
     print("Running examples with", runner[0] if runner else "native i386 execution", flush=True)
     images = {}
+    variants = []
     with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
         work = [pool.submit(check_example, *case, runner) for case in cases]
         for (where, kind, _, _), future in zip(cases, work):
@@ -251,13 +252,18 @@ def main():
             except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
                 sys.exit(f"{where}: {exc}")
             if image is not None:
-                images[where.split(":")[0]] = image
+                page = where.split(":")[0]
+                if page == "cc-program.md":
+                    variants.append(image)
+                else:
+                    images[page] = image
             print(f"PASS {where} ({kind})", flush=True)
-        check_pair(images["load.md"], images["cc-program.md"])
+        for groups, variant in enumerate(variants, start=1):
+            check_pair(images["load.md"], variant, groups)
         if images["cc-prep.md"] != images["load.md"]:
             raise ValueError("the expanded macro changed the executable")
         check_steps(jobs, cases, images, runner, pool)
-    print(f"{len(cases)} examples passed, return 42 and return 298 differ only at 0xce")
+    print(f"{len(cases)} examples passed, return 42, 298 and 554 differ only at 0xce")
 
 
 if __name__ == "__main__":

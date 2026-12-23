@@ -153,12 +153,13 @@ main details > :last-child { margin-bottom: 0.6rem; }
 .trace-controls button:hover { background: var(--book-panel); }
 .trace-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media screen {
-    /* Runnable stages can also be read before the highlighter loads. */
-    main pre > code.language-text,
-    main pre > code.language-forth:is([class*=" step="], [class*=" run="]) {
+    /* Keep alignment and scrolling local to each fence before highlighting. */
+    main pre > code {
+        display: block;
         white-space: pre;
         overflow-x: auto;
     }
+    main a:not(.header) { text-decoration-line: underline; }
     .trace-pending td:not(:first-child) { visibility: hidden; }
     .trace-current td:first-child { box-shadow: inset 3px 0 var(--links); }
 }

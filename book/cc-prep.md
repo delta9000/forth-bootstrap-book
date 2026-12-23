@@ -1,8 +1,8 @@
 # Put the sources together
 
-Our `functions` job takes its C input from one buffer. TinyCC
-uses definitions spread over many files. What should the lexer
-see when a number has a name?
+When we define `ANSWER`, `VALUE` has no definition yet.
+Can these three lines produce exactly the same file as writing
+`return 42;` directly?
 
 ```c example=compiler status=42
 #define ANSWER VALUE
@@ -10,33 +10,19 @@ see when a number has a name?
 int main(void) { return ANSWER; }
 ```
 
-The first two lines define **macros**. If we made one pass
-from top to bottom, replacing `ANSWER` with `VALUE` and stopping
-there, the parser would look for a variable called `VALUE`.
-There isn't one.
+The first two lines define **macros**. Replacing `ANSWER` just
+once would leave the parser looking for a variable called
+`VALUE`. There isn't one.
 
-## Scan the replacement
+Our `functions` job reads one buffer directly. For this test
+use the bootstrap's full job, which runs a **preprocessor**
+before the lexer. It can replace names and read other files.
 
-Before the lexer runs, the **preprocessor** records each
-definition. In the third line it finds `ANSWER`, substitutes
-`VALUE`, then scans that replacement again. This time it
-finds `42`. Both directive lines keep their newlines, so
-the lexer sees the number on line 3.
-
-Why does this work when `VALUE` comes second?
-`cc-prep-handle-define` saves the text of the replacement.
-Only when we use `ANSWER` does `cc-pp-expand-object` fetch
-that text and scan it for more names.
-
-```forth excerpt=cc/040-cc-prep.fth lines=1007-1008
-  dup cc-macro-body-addr cell[] @  over cc-macro-body-len cell[] @
-  cc-pp-expand-text
-```
-
-Will either the names or the extra newlines show up in the
-instructions? Save those three lines in `"$work/test.c"`.
-Use the [full job](load.md#try-it), which already includes
-the preprocessing step.
+In a fresh shell, repeat the [Bash setup](cc-first.md#set-up-the-file).
+If `"$work/answer"` is missing,
+[rebuild the reference](load.md#rebuild-the-reference).
+Save the three lines above in `"$work/test.c"`. Will either
+the names or the extra newlines leave a trace in the executable?
 
 ```sh
 (
@@ -47,15 +33,38 @@ the preprocessing step.
 )
 ```
 
-Expect silent agreement on all 226 bytes. The lexer reaches
-the same sequence of tokens in each case. This compiler puts
-no source line information in that little executable.
+Expect `cmp` to say nothing. All 226 bytes match.
+
+## Scan the replacement
+
+The preprocessor records each definition as it goes. On line 3
+it finds `ANSWER`, substitutes `VALUE`, then scans that replacement
+again. By now it knows both names, so the second scan gives
+`42`. The lexer gets the same tokens as in the reference.
+Both directive lines keep their newlines, so the number is on
+line 3. This compiler puts no line numbers in the executable.
+
+<details>
+<summary>Where does the second scan start?</summary>
+
+`cc-prep-handle-define` saves the text of the replacement.
+Only when we use `ANSWER` does `cc-pp-expand-object` fetch
+that text and scan it for more names.
+
+```forth excerpt=cc/040-cc-prep.fth lines=1007-1008
+  dup cc-macro-body-addr cell[] @  over cc-macro-body-len cell[] @
+  cc-pp-expand-text
+```
+
+</details>
 
 ## Move one definition to a header
 
 A **header** is a file of C text we can bring into another file
 with `#include`. Move the second line into `values.h`. Leave
-the first definition where it is.
+the first definition where it is. Our shell is in
+`forth-bootstrap/`. Will the preprocessor find a header
+beside `test.c` in a different directory?
 
 ```sh
 printf '%s\n' '#define VALUE 42' > "$work/values.h"
@@ -63,11 +72,11 @@ printf '%s\n' '#define ANSWER VALUE' '#include "values.h"' \
   'int main(void) { return ANSWER; }' > "$work/test.c"
 ```
 
-Run the compile and `cmp` block above again. We still get
-the same 226 bytes. How did the job find `values.h` when our
-shell was in a different directory? `cc-prep-source-name`
-saved the path to `test.c`. For a name in double quotes,
-the preprocessor looks beside that file first.
+Run the [compile and comparison block](#put-the-sources-together)
+again. Leave the new `test.c` in place. Another silent match
+means we got the same 226 bytes from two files.
+`cc-prep-source-name` saved the path to `test.c`. For a name in
+double quotes, the preprocessor looks beside that file first.
 
 ## Hand the job back to the bootstrap
 
@@ -81,8 +90,9 @@ We can now account for the work in each line.
 | `send-file` requires one complete write to standard output. | `tool-write-output` opens a named file, handles short writes and closes it. |
 
 The [source of the full job](load.md#where-does-compilation-end)
-contains none of the teaching definitions. You can set `cc.fth`
-aside now. We'll use the bootstrap's own files from here on.
+contains none of the teaching definitions. We'll use the
+bootstrap's own files from here on. You can close the shell
+here and pick up with the pointer calculation below.
 
 ## One more pointer past the last argument
 

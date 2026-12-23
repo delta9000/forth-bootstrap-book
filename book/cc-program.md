@@ -1,9 +1,12 @@
 # From main to the shell
 
-Where does the [`ret` at `0xd7`](cc-statements.md#why-the-sign-extension-runs-twice)
-take us? Back to a short **entry routine** that the compiler wrote
-for us. The kernel starts the program there. That routine calls
-`main`, then asks the kernel to end the process with the result.
+Change the number in `return 42;`, compile again, and the shell
+can still report 42. Did we accidentally run the old file?
+
+**What's the smallest integer above 42 that would do this?**
+[Try the puzzle now](#one-byte-the-shell-cannot-see) or follow
+the number out of `main` first. We'll need to see what happens
+after the [`ret` at `0xd7`](cc-statements.md#why-the-sign-extension-runs-twice).
 
 ## Find the first instruction
 
@@ -56,13 +59,7 @@ The next six, `81 ec 00 00 00 00`, subtract the space for locals
 from `esp`. Once it has read the body, `cc-native-function` fills
 in the last four bytes. Our `main` needs zero bytes for locals.
 
-What if we added one local `int`? The four-byte value would get
-an eight-byte slot at `ebp - 8`. The compiler rounds the total
-space for locals up to a multiple of 16 bytes. The instruction
-would therefore set `esp` to `ebp - 16`. The saved frame pointer
-would still be at `ebp + 8`.
-
-Either way the prologue takes twelve bytes. Add twelve to `0xc0`
+The prologue takes twelve bytes. Add twelve to `0xc0`
 and we arrive at `0xcc`, where our original program starts the
 [load of 42](cc-output.md#carry-a-value-in-two-registers).
 
@@ -112,56 +109,89 @@ Those are the only two registers Linux needs for this call.
 
 ## One byte the shell cannot see
 
-Can you change just the literal so **one byte of the executable
-changes and the shell still sees 42**? Find the smallest positive
-value that works. Write down the new load in hex and mark the
-changed byte before you compare it with ours.
+Change only `42` in `int main(void) { return 42; }`.
+Choose the smallest larger number that gives the same exit
+status. Mark the byte you think will change in the load
+`b8 2a 00 00 00`.
 
 <details>
 <summary>Hint about the exit status</summary>
 
 The shell sees the [low eight bits](start.md#read-the-stack).
-Keep `2a` as the low byte and increase the next byte by one.
+How many different values fit in eight bits?
 
 </details>
 
 <details>
-<summary>Check the literal and the load</summary>
+<summary>Check the literal and compare the two files</summary>
 
 ```c example=compiler status=42
 int main(void) { return 298; }
 ```
 
-The next integer with the same low byte is 42 + 256, or 298.
-Both fit the short load, so the file stays at 226 bytes. Compare
-`b8 2a 00 00 00 99` with `b8 2a 01 00 00 99`. Starting at `0xcc`,
-count past `b8` and `2a` to find the one change at `0xce`.
+Eight bits give us 256 possibilities. Add 256 to 42 to get
+**298**. Each file is 226 bytes long. Only one byte differs.
+Here it is with two neighbors on either side. The column
+headings are decimal file offsets and the bytes are in hex.
 
-Follow the changed byte through the exit call. This time `main`
-leaves `0x0000012a` in `eax`. The entry routine copies all 32 bits
-to `ebx`, so Linux receives 298. Only the low byte, `2a`, reaches
-the shell. Both runs report 42.
+| Return | 204 | 205 | **206** | 207 | 208 |
+|---|---|---|---|---|---|
+| 42 | `b8` | `2a` | **`00`** | `00` | `00` |
+| 298 | `b8` | `2a` | **`01`** | `00` | `00` |
+
+`b8` loads the next four bytes into `eax`, low byte first.
+Both rows start the number with `2a`, or 42. At offset
+206 (`0xce`) the second row adds one group of 256.
+
+The entry routine copies all 32 bits of `eax` to `ebx`.
+Linux receives 298, but only the low byte reaches the shell.
+The compiler could have written the old file again and still
+passed an exit status test.
+
+**Try it once more.** For `554`, predict the byte at offset
+206 and the number the shell will see.
+
+<details>
+<summary>Check the third file</summary>
+
+```c example=compiler status=42
+int main(void) { return 554; }
+```
+
+554 is 42 plus two groups of 256. Offset 206 holds `02`.
+The load is `b8 2a 02 00 00`. The shell still sees 42.
+
+</details>
 
 </details>
 
 <details>
-<summary>Build the variant and compare the files</summary>
+<summary>Build both variants and compare every byte</summary>
 
-Use the same shell as for the [original job](load.md#try-it).
-The `runner` array still selects native execution or QEMU.
+Use the shell from [the comparison](load.md#try-it).
+After a break, repeat the [Bash setup](cc-first.md#set-up-the-file)
+and [rebuild the reference](load.md#rebuild-the-reference).
+No teaching step is needed.
 
 ```sh
 (
   set -eu
-  printf '%s\n' 'int main(void) { return 298; }' > "$work/other.c"
-  "${runner[@]}" ./seed-forth forth/010-lib.fth tests/cc/job.fth "$work/other" "$work/other.c"
-  wc -c < "$work/other"
-  od -An -tx1 -j204 -N12 "$work/other"
-  status=0
-  "${runner[@]}" "$work/other" || status=$?
-  printf 'exit %s\n' "$status"
+  for n in 298 554
+  do
+    printf 'int main(void) { return %s; }\n' "$n" > "$work/other.c"
+    "${runner[@]}" ./seed-forth forth/010-lib.fth tests/cc/job.fth \
+      "$work/other" "$work/other.c"
+    wc -c < "$work/other"
+    od -An -tx1 -j204 -N12 "$work/other"
+    status=0
+    "${runner[@]}" "$work/other" || status=$?
+    printf 'exit %s\n' "$status"
+    cmp -l "$work/answer" "$work/other" || test "$?" -eq 1
+  done
 )
 ```
+
+For the first variant, expect these three lines before `cmp`.
 
 ```text
 226
@@ -169,20 +199,20 @@ b8 2a 01 00 00 99 99 8d 65 08 5d c3
 exit 42
 ```
 
-Run `cmp -l "$work/answer" "$work/other"`. Expect one line,
-`207 0 1`, and status 1 because the files differ. The first column
-counts from one. Byte 207 is at offset 206, or `0xce`. The next
-columns give the old and new byte values in octal.
+Then `cmp -l` reports just `207 0 1`. The first column
+counts from one, so byte 207 is at offset 206. The other
+columns give old and new values in octal. For the second
+variant expect `02` in place of `01` and `207 0 2`.
+`cmp` exits with 1 for differences, which the loop accepts.
+
+The book's check changes just that one byte in a copy of
+the reference and compares all 226 bytes with each result.
 
 </details>
 
-A compiler that wrote the first file twice would pass an exit
-status test. The book's check takes a copy of the first file,
-sets the byte at offset `0xce` to `01` and compares all 226 bytes with the
-second file. That catches both a missing change and an extra one.
-
-We've filled in the destination of a call. Now let's use the
-same technique to [make room for a local variable](cc-locals.md).
+Keep the [exit instruction](#start-the-executable) in mind.
+We can now spot a compiler that always writes a load of 42.
+What should it write when [the value lives in a variable](cc-locals.md)?
 
 ## Source for declarations, entry and startup
 

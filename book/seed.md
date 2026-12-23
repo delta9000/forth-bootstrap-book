@@ -1,7 +1,12 @@
 # A cell on a 32-bit machine
 
-We can replace the second `21` in `21 21 +` with `dup`, a word that
-copies the top of the data stack. Start empty, with the top at the right.
+Could a broken copy still give us 42?
+
+In [the first file](start.md#try-the-first-file), replace
+everything before the five zeros with `21 dup +`. Keep the
+zeros and `1 syscall6`. The word `dup` copies the top value
+on the data stack. Start empty and read each row with the top
+at the right.
 
 | After | Data stack | What changed |
 |---|---|---|
@@ -9,13 +14,27 @@ copies the top of the data stack. Start empty, with the top at the right.
 | `dup` | `21 21` | Keep two copies |
 | `+` | `42` | Replace both by their sum |
 
+Now suppose `dup` copies only the low 32 bits of a 64-bit value and
+fills the rest with zeros. Which row would change for 21?
+
+None of them. All the bits we need for 21 fit in the low half.
+To catch that bug we'll need a number that uses the high half too.
+
 Read the **stack effect** `dup ( a -- a a )` as “take one value
 and leave two copies.” Inputs go before `--` and outputs after it.
 Values farther down stay put. Leave these notes out of seed programs.
 
-Try `21 9 swap drop` on paper. The word `swap ( a b -- b a )`
-exchanges the top two values, giving `9 21`. Then `drop ( a -- )`
-removes the 21, leaving `9`.
+The word `swap ( a b -- b a )` exchanges the top two values.
+Then `drop ( a -- )` removes the top value. Which number survives
+`21 9 swap drop`?
+
+<details>
+<summary>Check which number survives</summary>
+
+After `swap` the stack holds `9 21`. The rightmost value goes,
+leaving `9`.
+
+</details>
 
 ## One value in two places
 
@@ -30,7 +49,8 @@ memory here.” The low half sits at `[esi]`, the high half at
 called **little-endian**.
 
 Trace `21 dup +` again. The halves are decimal and `S` stands for
-`esi` just after the seed reads `21`.
+`esi` just after the seed reads `21`. Watch what moves when the
+registers still say `0:21`.
 
 | After | `edx:eax` | `esi` | Second cell, low then high |
 |---|---|---|---|
@@ -146,29 +166,46 @@ C2 04 00                    ; ret 4
 
 ### A test that a half-width copy would fail
 
-In `21 dup +` every high half is zero. Try doubling 2³² instead.
-Call that number `B` (`4294967296`). Adding 1 to the high half
-adds `B` to the cell, so `1:0` means `B` and `2:0` means `2 × B`.
-The shell sees only the low eight bits. How can we make a
-missing high half show up in the exit status?
+The smallest number with a nonzero high half is 2³², or
+`4294967296`. Call it `B`. We can make `B` by adding 1 to
+`4294967295`. The low half fills with zeros and a 1 carries
+into the high half, giving `1:0`.
 
-The word `/` divides the second value by the top one, treating
-both as unsigned and dropping the remainder. Predict the status.
-Then suppose only `dup` goes wrong. It keeps the original intact
-but clears the high half of the copy. Every other push still works.
-What status would expose the mistake?
+There's a catch. The shell sees only the low eight bits. Even
+if `dup +` loses a whole `B`, those bits stay zero. **Divide by
+`B`** to bring the high half down where we can see it. The word
+`/` divides the second value by the top one as unsigned numbers
+and drops the remainder.
+
+Count in multiples of `B`. What exit status do you predict for
+this file? Try again on paper with the faulty `dup`. It keeps
+the original `1:0` but makes a copy of `0:0`. Every other push
+still works.
 
 ```forth example=seed status=3
 4294967295 1 + dup + 4294967296 + 4294967296 /
 0 0 0 0 0 1 syscall6
 ```
 
-The first number, `B − 1`, fills all 32 bits of the low half.
-Adding one resets that half to zero and carries 1 into the high
-half. Now `dup +` doubles `1:0` to `2:0`. Adding another `B`
-gives `3:0`. Dividing by `B` gives `0:3`, so the shell sees
-**exit status 3**. If the copy is `0:0`, the sum before division
-is only `2:0` and the shell sees 2.
+Run the two lines with `./seed-forth` as in
+[the first file](start.md#try-the-first-file). Check the exit
+status even though the program prints nothing.
+
+<details>
+<summary>Compare the two copies and the exit statuses</summary>
+
+| After | Full copy | Faulty copy |
+|---|---|---|
+| `4294967295 1 +` | `1:0` | `1:0` |
+| `dup` | `1:0 1:0` | `0:0 1:0` |
+| `+` | `2:0` | `1:0` |
+| `4294967296 +` | `3:0` | `2:0` |
+| `4294967296 /` | `0:3` | `0:2` |
+
+The seed exits with **3**. Two copies of `B` plus another `B`
+make three. Losing the high half of one copy would give **2**.
+
+</details>
 
 <details>
 <summary>Source for arithmetic and bit operations</summary>
@@ -296,7 +333,8 @@ when it runs `ret 4`. So `>r` sets `T` aside in registers, pushes
 Read each stack with the top on the right. Bold marks the saved
 value. A dash means no cells from this trace. Stop when the call
 to `r>` saves `U`. How can `r>` reach 21 and still return to `U`?
-Sketch both stacks just before its `ret 4`, then check the next row.
+Sketch both stacks just before its `ret 4`. On screen you can
+choose **Step through** and pause at the fifth row.
 
 <div class="stack-trace">
 
@@ -307,7 +345,7 @@ Sketch both stacks just before its `ret 4`, then check the next row.
 | `>r` moves 21 under `T` | — | `R` **`21`** `T` |
 | `>r` returns to `T` | — | `R` **`21`** |
 | The call to `r>` saves `U` | — | `R` **`21`** `U` |
-| `r>` takes 21 from under `U` | **`21`** | `R` `U` |
+| Just before `r>` returns | **`21`** | `R` `U` |
 | `r>` returns to `U` | **`21`** | `R` |
 | Our word returns to `R` | **`21`** | — |
 
@@ -379,17 +417,21 @@ C2 04 00                    ; ret 4
 
 ## Where the stacks come from
 
-The kernel loads the seed at `0x08048000` (`0x` means hexadecimal).
-Add a byte's offset from the start of the file to get its address.
-The seed's 854 bytes include 84 for the executable headers and 667
-for instructions. The other 103 bytes let the seed look up its 21
-words by name. We'll [follow one search](reader.md#follow-the-links).
-
-The kernel supplies `esp`. The seed sets `esi` to `0x08059000` with
-64 KiB below it for the data stack.
+The kernel puts the return stack's address in `esp`. The seed sets
+`esi` to `0x08059000` (`0x` means hexadecimal). The data stack
+grows down from there, leaving the page at that address free for
+shared variables. On the next page, at `0x0805A000`, the seed
+starts adding names and code to the **dictionary**.
 
 <details>
-<summary>Finding the first instruction in the file and program headers</summary>
+<summary>Account for the bytes and find the first instruction</summary>
+
+The kernel loads the seed at `0x08048000`. Add a byte's offset
+from the start of the file to get its address. The seed's 854 bytes
+include 84 for the executable headers and 667 for instructions.
+The other 103 bytes let the seed [look up its 21 words by name](reader.md#follow-the-links).
+The data stack has 64 KiB of its own, from `0x08049000` up to
+the shared page.
 
 The two ELF32 headers occupy 84 bytes. The entry address
 `54 80 04 08` reads as `0x08048054`. Subtract the load address
@@ -438,10 +480,6 @@ headers immediately.
 ```
 
 </details>
-
-The page at `0x08059000` holds shared variables. The **dictionary**
-holds names and code. The seed adds new words starting at the next
-page, `0x0805A000`. It needs to write the code there and then run it.
 
 <details>
 <summary>Reserving memory on builder-hex0 and opening the input file</summary>
@@ -640,5 +678,9 @@ the file exits with that status.
 For one byte, `c!` stores the low byte and `c@` reads a byte,
 filling the rest of the cell with zeros.
 
-We can now trace the copy that `dup` makes. How does the seed get
-from [the three bytes of its name](reader.md) to the code that runs?
+You can now put 21 away, fetch it and double it. You also have a
+test for the half of the copy that 21 never uses.
+
+Next, pick up `21 dup +` at the moment the seed reads the `d`.
+How does it get from [three letters in a file](reader.md) to
+the instructions that copy a cell?

@@ -16,10 +16,105 @@ borrow the bootstrap's file format and write the instructions
 ourselves. By the time `main` has a caller we'll be able to
 [compare every byte](load.md) with the compiler that builds TinyCC.
 
-At each step ask two questions. **What can we read?** At first,
-nothing. Eventually we'll read a file with several functions.
-**What can we write?** Even the first step writes a complete
-Linux executable. We'll be able to run it after every change.
+## Set up the file
+
+Use Bash and GNU `cmp` (from diffutils) in `forth-bootstrap/`
+with the [Linux seed built](start.md#try-the-first-file).
+Run this line once per shell. It saves the path to a fresh
+directory in `work` and defines `build`. It reads no input and runs no compiler.
+
+```sh
+source ../tools/lesson.sh
+```
+
+If you need QEMU, follow that line with `runner=(qemu-i386)`.
+The examples share the bootstrap's trusted-input assumptions.
+Use source you trust. Under QEMU a later step can take a minute.
+
+To try a published step, give `build` its name. This uses
+Python 3.11 or later. Can our program run before the compiler
+knows how to read even one digit?
+
+```sh
+build emit
+```
+
+Expect `98` and `exit 42`. Forth has written a whole executable.
+The 42 is still in the compiler itself. Let's work out what
+those 98 bytes buy us.
+
+<details>
+<summary>Type your own compiler alongside the book</summary>
+
+Keep your work in a file that survives a new shell. The helper
+calls it `"$mine"` and sets it to `"$HOME/forth-notes/cc.fth"`.
+Create the directory with `mkdir -p "$HOME/forth-notes"`.
+If that file is already in use, set `mine` to a different path
+each time you start a shell.
+
+Try the named command first. It uses a separate copy from the
+book. Then type the definitions into your file and add the run
+line. At the next step keep the definitions, remove the previous
+run line and add the new blocks.
+
+Only after you add the new run line, repeat the experiment
+with `build` **without a name**. For example, replace
+`build math` with `build` and keep the same input. Neither
+kind of build writes to `"$mine"`.
+
+If a word is missing, the seed can stop with status 2.
+Its [message](reader.md#crossing-into-the-kernel) goes to
+standard output. Check `od -c "$work/out"` for the name and
+a question mark.
+
+</details>
+
+<details>
+<summary>Inspect the entire Bash helper</summary>
+
+```sh
+# Source from forth-bootstrap/ in Bash. No build runs during setup.
+work=$(mktemp -d) || return 1
+runner=()
+mine="$HOME/forth-notes/cc.fth"
+
+build() (
+  set -eu
+  : > "$work/out" || exit $?
+  job=$mine
+  if (( $# )); then
+    job="$work/lesson.fth"
+    python3 ../tools/steps.py "$1" > "$job" || exit $?
+  fi
+  "${runner[@]}" ./seed-forth forth/010-lib.fth \
+    "$job" > "$work/out" || exit $?
+  if ! printf '\177ELF' | cmp -s -n 4 - "$work/out"; then
+    echo "Expected an ELF file in $work/out" >&2
+    exit 1
+  fi
+  wc -c < "$work/out"
+  chmod +x "$work/out" || exit $?
+  status=0
+  "${runner[@]}" "$work/out" || status=$?
+  printf 'exit %s\n' "$status"
+)
+```
+
+`python3 ../tools/steps.py emit` prints the definitions and
+run line from this chapter. It needs Python 3.11 or later.
+The script copies the marked blocks in reading order.
+It never runs Forth or supplies missing code.
+
+`build` clears the previous output before it extracts any code.
+A compiler failure stops the build. On success `cmp` checks the
+first four bytes for the ELF signature, then we count the bytes
+and run the file. A signature alone can't tell us the file is safe.
+
+The program itself can return a nonzero status. The last `||`
+saves that status for `printf`. The parentheses keep `set -eu`
+inside the function.
+
+</details>
 
 ## Work backward from exit
 
@@ -53,20 +148,8 @@ so far. `cc-emit-4le` writes the low four bytes of a cell, low
 byte first. `x{` uses the [same hex reader as `c{`](control.md#where-the-bytes-go)
 with this new destination.
 
-## Set up the file
-
-Work in `forth-bootstrap/` with the [seed built](start.md#try-the-first-file).
-Keep this Bash shell open. Each program we build will replace
-the previous one in a fresh working directory.
-
-```sh
-work=$(mktemp -d)
-```
-
-Type the next two Forth blocks into `"$work/cc.fth"`, or use the
-[extraction command below](#try-it) to copy them. The three
-includes give us the [arena](arena.md), the input and output
-buffers, and the [ELF header writer](cc-output.md#source-for-the-executable-format-and-instructions).
+The three includes below give us the [arena](arena.md), the
+input and output buffers, and the [ELF header writer](cc-output.md#source-for-the-executable-format-and-instructions).
 
 ```forth step=emit
 include forth/020-cc-arena.fth
@@ -116,44 +199,9 @@ start-file 42 load, exit-code, finish-file
 
 ## Try it
 
-Each step **keeps the definitions and replaces the run line**.
-
-- **By hand**, remove the previous run line from `"$work/cc.fth"`,
-  append the new definitions, then add the new run line.
-  Skip every `steps.py` command below. Each one overwrites the file.
-- **From the chapters**, use Python 3.11 or later to copy a complete
-  step. The script joins the marked blocks in reading order. It
-  never runs Forth or supplies any missing code.
-
-Here's how to get a fresh copy of the first step.
-
-```sh
-python3 ../tools/steps.py emit > "$work/cc.fth"
-```
-
-For QEMU, use `runner=(qemu-i386)` instead of `runner=()` in
-the first line below. Bash expands an empty array to no arguments.
-
-```sh
-runner=()
-build() (
-  set -eu
-  "${runner[@]}" ./seed-forth forth/010-lib.fth \
-    "$work/cc.fth" > "$work/out" || exit $?
-  wc -c < "$work/out"
-  chmod +x "$work/out"
-  status=0
-  "${runner[@]}" "$work/out" || status=$?
-  printf 'exit %s\n' "$status"
-)
-build
-```
-
-Expect `98` and `exit 42`. The first line counts the bytes that
-Forth wrote. The second reports what happened when we ran them.
-The parentheses keep `set -e` inside `build`. A failed compiler
-stops the build, while `||` lets us collect the program's nonzero
-status.
+If you're typing along, run `build` now. If you're using the
+published version, `build emit` already left its 98 bytes in
+`"$work/out"`. Each build replaces this one output file.
 
 ```sh
 od -An -tx1 -j68 -N8 "$work/out"
@@ -174,32 +222,39 @@ b8 2a 00 00 00 89 c3 b8 01 00 00 00 cd 80
 
 98 is `62` in hex. The first size starts at offset 68, the
 second at 72. The first `b8` is at 84, so 42 sits at offset 85.
-Changing `42` to `17` in the run line should change only `2a` to `11`.
 
 </details>
 
 ## Pick up where you left off
 
-If you start a new shell, repeat [the setup](#set-up-the-file)
-and [the first build](#try-it). Extract any step by changing
-`emit` in the Python command. Each file stands on its own
-with the includes in this checkout.
+Back in `forth-bootstrap/` with the seed built? In Bash run
+`source ../tools/lesson.sh`. Add `runner=(qemu-i386)` if you
+use QEMU. Open the step below and use that chapter's input.
+A named build gets all earlier definitions in one go.
+For your own version use `build` with no name, and check
+that `"$mine"` points to the file you saved.
 
-| Step | What to try |
-|---|---|
-| [`digits`](cc-input.md) | Change the number without editing Forth. |
-| [`literal`](cc-return.md) | Feed the compiler a whole line of C. |
-| [`pair`](cc-output.md) | Keep the high half of a number. |
-| [`math`](cc-expressions.md) | Make multiplication happen first. |
-| [`main`](cc-statements.md) | Match the bootstrap's executable byte for byte. |
-| [`locals`](cc-locals.md) | Store 21, then use it twice. |
-| [`branch`](cc-branch.md) | Skip a block. |
-| [`loop`](cc-loop.md) | Come back to a test. |
-| [`functions`](cc-functions.md) | Pass 21 to another function. |
+<details>
+<summary>Find a step and check its first result</summary>
 
-The small jobs are experiments on the inputs shown here. They share
-code with the bootstrap, including its trusted-input assumptions.
-Run them only on source you trust. Under QEMU, loading the later
-layers can take a minute even for one line of C.
+| Step | What to try | Bytes | Exit |
+|---|---|---:|---:|
+| [`emit`](#set-up-the-file) | Write an executable with no input. | 98 | 42 |
+| [`digits`](cc-input.md) | Feed in `42`, then `17`. | 98 | 42, 17 |
+| [`literal`](cc-return.md) | Read a whole line of C. | 98 | 42 |
+| [`pair`](cc-output.md) | Keep the high half of a number. | 99 | 42 |
+| [`math`](cc-expressions.md) | Make multiplication happen first. | 157 | 42 |
+| [`main`](cc-statements.md) | Give the function a caller. | 226 | 42 |
+| [`locals`](cc-locals.md) | Store 21, then use it twice. | 272 | 42 |
+| [`branch`](cc-branch.md) | Skip a block. | 296 | 7 |
+| [`loop`](cc-loop.md) | Come back to a test. | 356 | 42 |
+| [`functions`](cc-functions.md) | Pass 21 to another function. | 301 | 42 |
+| [`functions` again](cc-memory.md) | Read a field from a record. | 442 | 42 |
 
-Let's [move the 42 out of the compiler](cc-input.md).
+</details>
+
+For the file comparisons, [rebuild the reference](load.md#rebuild-the-reference)
+in the new directory. It takes one command block.
+
+We can run a program now. Next we'll
+[move the 42 out of the compiler](cc-input.md).

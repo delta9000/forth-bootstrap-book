@@ -1,13 +1,31 @@
 # Come back for another test
 
+The loop adds one to `x` twice. Does it test `x` twice too?
+
 ```c example=compiler status=42
 int main(void) { int x = 40; while (x < 42) x = x + 1; return x; }
 ```
 
-How many times will we read `x` for the comparison? We'll
-need to read 40, 41 and finally 42. So let's remember where
-the instructions for the condition begin. That gives us a
-destination for a second jump.
+Write down the value of `x` each time you reach `<`. Circle
+the ones that send you into the body. Predict the exit status.
+
+Use the [Bash setup](cc-first.md#set-up-the-file) and save the C
+above in `"$work/test.c"`.
+
+```sh
+build loop < "$work/test.c"
+```
+
+Expect 356 bytes and `exit 42`. The status tells us where
+`x` ended up. To count the tests, follow the two jumps.
+
+We can use [`skip-if-zero`](cc-branch.md#skip-one-statement)
+to leave the loop. Where should we jump after the assignment?
+Save the address just before we compile the condition. That
+takes us back to the instruction that reads `x` again.
+
+If you're typing along, remove the final `compile-file` before
+adding these definitions.
 
 ```forth step=loop
 : loop-stmt
@@ -28,30 +46,13 @@ destination for a second jump.
 compile-file
 ```
 
-Use the [build function](cc-first.md#try-it) in the same shell.
-Save the C example above in `"$work/test.c"`.
+Run `build < "$work/test.c"` to test your own version. Which
+of the two jumps will have a negative distance?
 
 ```sh
-python3 ../tools/steps.py loop > "$work/cc.fth"
-build < "$work/test.c"
+od -An -tx1 -j268 -N6 "$work/out"
+od -An -tx1 -j327 -N5 "$work/out"
 ```
-
-Expect 356 bytes and `exit 42`.
-
-The test `x < 42` needs a value to branch on. The full
-expression parser includes a level for comparisons. Its
-`cc-parse-rel` uses the same loop as our `sum` with a different
-set of operators. For signed `int`, `cc-emit-cmp-lt` emits a
-comparison that produces C's 1 for true and 0 for false. At
-40, 41 and 42 those results are 1, 1 and 0. Only the last
-one takes the jump out.
-
-After `skip-if-zero` the Forth data stack holds two numbers. The first
-is the address the condition will have in memory. The second
-is the file offset of the four bytes we need to fill in.
-`swap >r` puts the address on the return stack. While it waits
-there we compile one assignment. The token `x` passes through
-`loop-stmt` and `choose-stmt` to `basic`.
 
 | File offset | Bytes | What the processor does |
 |---|---|---|
@@ -60,12 +61,29 @@ there we compile one assignment. The token `x` passes through
 | `0x145` | `89 01` | Store the new value of `x`. |
 | `0x147` | `e9 91 ff ff ff` | Jump back to `0xdd`. |
 
-```sh
-od -An -tx1 -j268 -N6 "$work/out"
-od -An -tx1 -j327 -N5 "$work/out"
-```
+At 40 and 41 the comparison gives 1. Each time we store the
+next value and jump back. At 42 the comparison gives 0 and
+we jump out. That's **three tests for two assignments**.
 
-Start with the last row. `r>` retrieves the destination for
+<details>
+<summary>Where do the 1 and 0 come from?</summary>
+
+The test `x < 42` needs a value to branch on. The full
+expression parser includes a level for comparisons. Its
+`cc-parse-rel` uses the same loop as our `sum` with a different
+set of operators. For signed `int`, `cc-emit-cmp-lt` emits a
+comparison that produces C's 1 for true and 0 for false.
+
+</details>
+
+After `skip-if-zero` the Forth data stack holds two numbers. The first
+is the address the condition will have in memory. The second
+is the file offset of the four bytes we need to fill in.
+`swap >r` puts the address on the return stack. While it waits
+there we compile one assignment. The token `x` passes through
+`loop-stmt` and `choose-stmt` to `basic`.
+
+Start with the backward jump. `r>` retrieves the destination for
 `cc-emit-jmp-vaddr`. After the five bytes of the jump we're
 at `0x14c`. Both addresses include the same load address, so
 it cancels in the subtraction. We get `0xdd − 0x14c = −0x6f`,
@@ -78,23 +96,31 @@ on the jump back to the comparison and keep testing 42
 forever. With those five bytes included we reach `return`
 and get 42.
 
+<details>
+<summary>Where do else, break and continue jump?</summary>
+
 In `cc/112-cc-stmt.fth`, `cc-parse-if` adds a second jump
 when it sees `else` so the true path skips the alternative.
 `cc-parse-while` keeps lists of jumps for `break` and
 `continue`. We know both destinations. A `break`
 goes to the exit and a `continue` goes to the comparison.
 
+</details>
+
 ## Change the body
 
 Replace `x = x + 1;` with `{ x = x + 1; x = x + 1; }`.
 Predict the two jump distances before rebuilding. Will the exit
 status tell the two versions apart?
+Save the changed C, repeat the opening build and inspect
+both jumps. The backward jump has moved.
 
 <details>
 <summary>Hint about the size</summary>
 
 Measure the first assignment from `0x112` up to `0x147`.
-The braces add a scope and no instructions.
+The braces add a scope and no instructions. To see the
+new jump, start five bytes before the new exit.
 
 </details>
 
@@ -107,7 +133,12 @@ becomes `0xdd − 0x181 = −0xa4`, or `5c ff ff ff`. One trip
 through the body now gives 42. We test twice and still exit
 with 42.
 
+```sh
+od -An -tx1 -j268 -N6 "$work/out"
+od -An -tx1 -j380 -N5 "$work/out"
+```
+
 </details>
 
-The body repeats an operation in one function. What would
-it take to [ask another function for a value](cc-functions.md)?
+Two jumps let us repeat a single copy of the assignment.
+What would it take to [ask another function for a value](cc-functions.md)?

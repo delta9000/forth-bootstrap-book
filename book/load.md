@@ -2,7 +2,7 @@
 
 We've built a parser for one function. The bootstrap has a parser
 that can handle hundreds. On this one line they should produce
-**the same 226 bytes**. Is that true?
+**the same 226 bytes**. Would two copies of `exit 42` settle it?
 
 ```c example=compiler status=42
 int main(void) { return 42; }
@@ -10,34 +10,65 @@ int main(void) { return 42; }
 
 ## Try it
 
-Keep the [shell from our first step](cc-first.md#set-up-the-file).
-If you skipped ahead or closed it, run that setup again, then
-rebuild [the main step](cc-statements.md#put-the-caller-first)
-with `int main(void) { return 42; }` in `"$work/answer.c"`.
-The last build left its output in `"$work/out"`. Give the
-bootstrap compiler a different output path.
+Have you just run `build main` on that line?
+Keep `"$work/out"`. It holds your compiler's answer.
+
+<details>
+<summary>Recreate the first file after a break</summary>
+
+Repeat the [Bash setup](cc-first.md#set-up-the-file) through the
+QEMU choice. Then run just this step.
+
+```sh
+printf '%s\n' 'int main(void) { return 42; }' | build main
+```
+
+Expect 226 bytes and `exit 42`. If you've typed the definitions,
+use plain `build` to run your own version of this step.
+
+</details>
+
+## Rebuild the reference
+
+The bootstrap's compiler reads a named file. Give it the same
+line and keep the result as `"$work/answer"`. You can run this
+block on its own after the [Bash setup](cc-first.md#set-up-the-file)
+whenever a later chapter needs the reference.
 
 ```sh
 (
   set -eu
+  printf '%s\n' 'int main(void) { return 42; }' > "$work/answer.c"
   "${runner[@]}" ./seed-forth forth/010-lib.fth tests/cc/job.fth \
     "$work/answer" "$work/answer.c"
-  cmp "$work/out" "$work/answer"
   wc -c < "$work/answer"
+)
+```
+
+Expect `226`. Under QEMU you may wait a minute for the number.
+Has this new file run yet? Could a different file have the
+same length?
+
+## Compare every byte
+
+```sh
+(
+  set -eu
+  cmp "$work/out" "$work/answer"
   status=0
   "${runner[@]}" "$work/answer" || status=$?
   printf 'exit %s\n' "$status"
 )
 ```
 
-`cmp` stays silent if all the bytes match.
-Expect `226` and `exit 42`. The compiler runs silently, so under QEMU
-you may wait a minute for the first line.
+`cmp` stays silent if every byte matches. Then expect `exit 42`.
+The compilers share code. A match checks how we put those
+pieces together for this one input.
 
-**Has the new `answer` run when `wc -c` prints 226?**
-No. The seed compiled
-the Forth words of the C compiler into its dictionary, ran them on
-`answer.c` and wrote `answer`, an ELF file that Linux can load.
+When `wc -c` printed 226, the new program had yet to run.
+The seed compiled the Forth words of the C compiler into its
+dictionary, ran them on `answer.c` and wrote `answer`, an ELF
+file that Linux can load.
 When the seed exited, Linux reclaimed the whole dictionary and
 the compiler's [arena](arena.md#reserving-space-for-the-compiler).
 On the [direct boot](boot.md#what-survives-a-second-call) the library
@@ -45,8 +76,8 @@ would survive for the next job. Either way, the bytes we count
 belong to the file the job left behind.
 
 The shell then runs `"$work/answer"` in a new process that calls
-`main`. Why add `|| status=$?` here? With `set -e`, a nonzero
-status from the compiler stops the block. We expect a nonzero
+`main`. Why add `|| status=$?` here? With `set -e`, a mismatch
+stops the block before we run the program. We expect a nonzero
 status from `answer`, so we catch it with `||` and save it in
 `status`. That's where `printf` gets 42.
 
@@ -56,6 +87,9 @@ This compiler targets the C used in the bootstrap. It can accept
 invalid programs too. `cc/README.md` documents the limits.
 
 ## Follow 42 from text to exit status
+
+If you came straight here, run the [Bash setup](cc-first.md#set-up-the-file)
+and [rebuild the reference](#rebuild-the-reference) to get both files.
 
 Use `od` to read a few bytes from each file. The number after `-j`
 tells it how many bytes to skip and the number after `-N` tells it

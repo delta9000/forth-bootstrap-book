@@ -1,82 +1,77 @@
 # Two ways to get 42
 
-How do you build a C compiler on a machine that has none?
-
-Start with a **seed**, a program small enough to write by hand.
-Our boot sector fits eleven Forth operations, called **words**,
-into 512 bytes. One of them is `+`. In Forth we give the numbers
-first, so `21 21 +` adds 21 to itself.
-
-How can we see the answer? On Linux we can ask the **kernel**,
-the part of the operating system that runs programs, to give
-the sum back to the shell. That request is a **system call**.
-For the exercises we'll use a separate 854-byte Forth seed that
-already knows how to make one.
+Can you spot what the second program leaves out?
 
 ```forth example=seed status=42
 21 21 + 0 0 0 0 0 1 syscall6
 ```
 
-## Read the stack
-
-Forth keeps values on a stack. Each word takes its inputs from the
-top, which we write on the right.
-
-| After reading | Stack | What happened |
-|---|---|---|
-| `21 21` | `21 21` | Each number pushed one value. |
-| `+` | `42` | Addition replaced the two values with their sum. |
-| `0 0 0 0 0 1` | `42 0 0 0 0 0 1` | We supplied five unused arguments and a call number. |
-| `syscall6` | Process exits | Linux i386 system call 1 used the first argument as the exit status. |
-
-Count the six arguments from left to right. The `42` is argument 1.
-The zeros fill slots 2 through 6. The `1` on top selects the exit
-call. `syscall6` takes all seven values even though exit uses only
-the first argument.
-
-The sum becomes the program's **exit status**, the number the
-shell gets back. Now look at the same result in C.
-
 ```c
 int main(void) { return 42; }
 ```
 
-Where did the system call go? We'll teach Forth to compile that
-line, find the instructions that return 42 to Linux, then use
-our compiler to build another compiler, TinyCC.
+Run the first line in Forth on Linux and the shell gets 42.
+Compile the second line and run the result. The shell gets 42
+again. The Forth line makes a **system call**, a request
+to the kernel, the part of Linux that runs programs. Where
+does the C program make that request?
 
-## The whole bootstrap on one page
+We'll build the C compiler in Forth and find the missing
+instructions in the file it writes. By the last chapter, a
+compiler we built will compile `twice(21)` in C. If you can
+read a short C function, you can start here. We'll learn Forth
+and the processor's instructions as we go.
 
-A **bootstrap** builds each tool with the tools already at hand.
-On the **direct boot**, Forth builds its own kernel. As you read
-down the table, ask **what can we run now?**
+## Read the stack
 
-| What runs | What it gives us |
+Forth calls its operations **words**. Each word takes its inputs
+from the top of a stack, which we write on the right. In Forth
+the numbers come first. Follow `21 21 +` through the first two
+rows. How much of that sum is still there when we reach `syscall6`?
+
+<div class="stack-trace">
+
+| After reading | Stack |
 |---|---|
-| [Boot sector](boot.md#what-starts-the-machine) | The first 512 bytes read Forth text and compile new words into machine code. |
-| [Forth definitions](boot.md#extending-the-sector) | The remaining words the library needs. We can define `syscall6` now and use it once the kernel runs. |
-| [Forth library](library.md) | Words for branches and arrays. Input still comes from memory until the kernel can open files. |
-| [Assembler written in Forth](boot.md#one-word-on-both-sides-of-the-kernel) | A kernel that can run programs and call back into Forth. |
-| [C compiler written in Forth](cc-first.md) | A command runner, the tools to prepare the C sources and the first working TinyCC. |
-| [TinyCC](tinycc.md#compare-the-right-files) | Successive builds of TinyCC itself. At `tcc-boot1` we match live-bootstrap's build, which starts with a different C compiler, MesCC. |
+| `21 21` | `21 21` |
+| `+` | `42` |
+| `0 0 0 0 0 1` | `42 0 0 0 0 0 1` |
+| `syscall6` | Process exits |
 
-A Forth **dictionary** pairs each word's name with its code.
-On the direct boot the library stays in that dictionary while
-the kernel starts. Later we'll [follow a single word](boot.md#one-word-on-both-sides-of-the-kernel)
-from the assembler [into the C compiler](tinycc.md#the-first-job-on-the-full-disk).
+</div>
 
-Our Linux seed runs on 32-bit x86 (i386). It supplies all 21
-words the library needs. The direct boot starts with eleven and
-reads definitions for the rest from disk. It never loads the
-854-byte program.
+The two numbers become their sum. It stays on the stack as
+we push six more values. The `1` on top selects the Linux i386 exit call.
+The sum and the five zeros below the `1` supply six arguments.
+Exit uses just the first one, our sum. The word `syscall6`
+takes all seven values.
 
-Both versions of Forth use 64-bit values and the same rules for
-calling words. We can try the same library and compiler on Linux
-without rebooting after each change.
+Change the first `21` to `22`. What number will the shell get?
 
-If you can read a short C function, you can follow along. We'll
-learn Forth and i386 as we go. You can leave the full source
-listings closed.
+<details>
+<summary>Check your change</summary>
+
+`22 21 +` leaves **43**. The five zeros leave that value in
+place as the first argument. The shell gets 43.
+
+</details>
+
+The number the shell gets back is the **exit status**.
+The shell sees only the low eight bits of the value we supply.
+Could two different sums look the same? Later we'll
+[catch that in the act](cc-program.md#one-byte-the-shell-cannot-see).
+
+## One program to start with
+
+How do we build a compiler on a machine that has none?
+Start with a **seed**, a program small enough to write by hand.
+On a bare machine our 512-byte boot sector starts with eleven
+Forth words. For the exercises we'll run a separate 854-byte
+seed on Linux. It already knows `syscall6`.
+
+You can trace the examples on paper. To see the result in your
+own shell, try the first file. To see where the pieces fit,
+[jump to the map](#the-whole-bootstrap-on-one-page).
 
 ## Try the first file
 
@@ -89,23 +84,6 @@ for this edition.
 git submodule update --init forth-bootstrap
 cd forth-bootstrap
 ```
-
-<details>
-<summary>Try the direct boot now</summary>
-
-With Python 3, GNU binutils for x86 and `qemu-system-x86_64` with
-SeaBIOS, you can boot a small example. Allow 4 GiB for the guest.
-
-```sh
-python3 boot/build.py --run
-```
-
-The kernel runs `/answer.fth` twice. Look for **42** and then
-**44** on the console. How can the same file print a different
-answer the second time? Follow
-[what survives the first call](boot.md#what-survives-a-second-call).
-
-</details>
 
 Stay in `forth-bootstrap/` for the Linux exercises. Fetch the
 assembler, which reads **hex0** (pairs of hexadecimal digits with
@@ -125,6 +103,8 @@ Even a single wrong byte can leave the size unchanged.
 The seed needs i386 execution support. If your kernel lacks it, install
 QEMU user mode and prefix `./seed-forth` and the executables it writes
 with `qemu-i386`. You won't need a 32-bit C library.
+These programs run with your permissions, even under
+`qemu-i386`. Use inputs you trust.
 
 ```sh
 work=$(mktemp -d)
@@ -137,30 +117,68 @@ printf 'exit %s\n' "$status"
 Expect `exit 42`. The shell prints that line. The seed itself
 writes nothing.
 
-In the first `printf` command, change one `21` to `22`. Predict
-the exit status, then rerun the block with that change.
+Now change one `21` to `22` in the first `printf` and run
+the block again. If you predicted 43, you can already follow
+a value from the Forth stack to the shell.
+
+## The whole bootstrap on one page
+
+A **bootstrap** builds each tool with the tools already at hand.
+On the **direct boot**, Forth builds its own kernel. As you read
+down the table, ask **what can we run now?**
+
+| What runs | What it gives us |
+|---|---|
+| [Boot sector](boot.md#what-starts-the-machine) | The first 512 bytes read Forth text and compile new words into machine code. |
+| [Forth definitions](boot.md#extending-the-sector) | The remaining words the library needs. We can define `syscall6` now and use it once the kernel runs. |
+| [Forth library](library.md) | Words for branches and arrays. Input still comes from memory until the kernel can open files. |
+| [Assembler written in Forth](boot.md#one-word-on-both-sides-of-the-kernel) | A kernel that can run programs and call back into Forth. |
+| [C compiler written in Forth](cc-first.md) | A command runner, the tools to prepare the C sources and the first working TinyCC. |
+| [TinyCC](tinycc.md#compare-the-right-files) | Successive builds of TinyCC itself. Which file will first match live-bootstrap's build, which starts with a different C compiler? |
+
+A Forth **dictionary** pairs each word's name with its code.
+On the direct boot the library stays in that dictionary while
+the kernel starts. Later we'll [follow a single word](boot.md#one-word-on-both-sides-of-the-kernel)
+from the assembler [into the C compiler](tinycc.md#the-first-job-on-the-full-disk).
+
+Our Linux seed runs on 32-bit x86 (i386). It supplies all 21
+words the library needs. The direct boot starts with eleven and
+reads definitions for the rest from disk. It never loads the
+854-byte program.
+
+Both versions of Forth use 64-bit values and the same rules for
+calling words. We can try the same library and compiler on Linux
+without rebooting after each change.
 
 <details>
-<summary>Check the sum</summary>
+<summary>Try the direct boot now</summary>
 
-The first argument becomes 43. The shell prints `exit 43`.
+With Python 3, GNU binutils for x86 and `qemu-system-x86_64` with
+SeaBIOS, you can boot a small example. Allow 4 GiB for the guest.
+
+```sh
+python3 boot/build.py --run
+```
+
+The kernel runs `/answer.fth` twice. Look for a number after
+each call on the console. Did the kernel clear everything
+between calls? Follow
+[what survives the first call](boot.md#what-survives-a-second-call).
 
 </details>
 
-The shell sees only the low eight bits of a normal exit status.
-That makes 256 look like zero. Even 298 looks like 42. Later
-we'll [find the byte that gives the difference away](cc-program.md).
-
 ## What has to stay true?
 
-An **invariant** is a fact we rely on even as the implementation
-changes. We'll check three.
+An **invariant** is a fact we rely on as the implementation
+changes. Here are three ways we'll put one to the test.
 
-- Each Forth stack item keeps all 64 bits on a 32-bit machine.
-- When the library replaces a word, calls to its old address still
-  have the promised effect on the stack.
-- The compiler can leave a jump unfinished while it reads the input.
-  The finished jump must land on the intended instruction.
+- If a machine holds 32 bits in a register, how can a
+  [stack item keep all 64](seed.md#one-value-in-two-places)?
+- When we replace a word, do [calls to its old address](arena.md)
+  still have the promised effect on the stack?
+- Can the compiler [leave a jump unfinished](cc-branch.md)
+  and still land on the right instruction?
 
-Start with the first invariant. To avoid typing `21` twice, we'll
-[copy the value on the stack](seed.md).
+We can already add two copies of 21. Next, we'll
+[make the second copy with `dup`](seed.md). If it lost the top
+32 bits, would our little test catch it?

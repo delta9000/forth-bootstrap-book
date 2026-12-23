@@ -1,9 +1,13 @@
 # Faster words and bounded storage
 
-The first layer of the C compiler gives us a shorter way to compile
-[`choose`](control.md). Keep its definition and change the first
-flag from 1 to `$100000000`, hexadecimal for 2³². Predict the output
-if the new `if,` checks only the low half.
+Both calls below give `choose` a zero in `eax`. Can it still tell
+the flags apart?
+
+The `include` line loads the first part of the C compiler. It gives
+us a new `if,`. Keep [`choose`](control.md) unchanged and try
+`$100000000`, hexadecimal for 2³², as the first flag. A nonzero
+flag selects `H` and zero selects `i`. Predict the two letters if
+the new test sees only the low 32 bits.
 
 ```forth example=library status=0 output=Hi\n
 include forth/020-cc-arena.fth
@@ -12,14 +16,28 @@ $100000000 choose emit 0 choose emit nl emit
 ```
 
 Save this as `choose.fth` and run `./seed-forth forth/010-lib.fth choose.fth`.
-Both inputs have zero in `eax`, so a test of that register alone
-would print `ii`. We still get `Hi` and a newline. Only the high
-half distinguishes the two cases.
+We get **`Hi`** and a newline. A test of `eax` alone would print
+`ii`. The difference is in `edx`, the high half of the cell.
+It holds 1 for the first call and 0 for the second.
 
-How did the reader get back to `choose.fth`? The call to `key`
-inside the seed still goes to its original address. The
+What did loading the new words change? Replace the last line with
+`here ' choose - die`. Tick gives the start of the body and `here`
+its end. Run the job again and check the status with `echo $?`.
+Then remove the `include` line and repeat.
+
+With the new words the status is 60. Without them it's 69.
+**The new `choose` saves nine bytes.** Both versions still need
+two 18-byte pushes and a three-byte return. That leaves 21 bytes
+for the new branches, down from 30.
+
+<details>
+<summary>How did the reader get back to choose.fth?</summary>
+
+The call to `key` inside the seed still goes to its original address. The
 [jump there](control.md#crossing-a-file-boundary) runs `file-key`,
 which restores the parent file and supplies a line feed.
+
+</details>
 
 <details>
 <summary>Source for native arithmetic and redirects</summary>
@@ -125,23 +143,41 @@ variable code-start
 
 ## Keeping a decision alive
 
-The new `if,` writes a test and a jump directly into `choose`.
-`or eax, edx` keeps every bit set in either half. The processor's
-**zero flag** is now set exactly when the whole Forth cell was zero.
+The old branches each took a seven-byte call and an eight-byte
+target cell. The new `if,` writes a ten-byte test and a six-byte
+conditional jump directly into `choose`. That's one byte longer.
+The saving comes from `else,`, where a five-byte jump replaces
+the other 15 bytes.
+
+The test starts with `or eax, edx`. It keeps every bit set in
+either half. The processor's **zero flag** is now set exactly when
+the whole Forth cell was zero.
 
 Before the jump, we must pop that cell. Loading the next cell into
 `eax` and `edx` preserves the zero flag. We still need to advance
 `esi` by eight. An `add` would set the flag according to the sum.
 With a nonzero stack address, what would the second call print?
 
+<details>
+<summary>Check the second letter and the instruction that protects it</summary>
+
 We'd get another `H`. To preserve the test, `flag-test,` uses
 `lea esi, [esi+8]`. It computes the new address without changing
 the zero flag.
 
-We still need a fixup. This time `if,` leaves the address of a
-four-byte field in the jump. Once we know the destination, we store
-the distance from the **end of that field** to the destination.
-Count bytes from the start of the body.
+</details>
+
+For a zero input, the old `0branch` returns to byte 48. The new
+jump goes to byte 39. **Both land on the instruction that starts
+pushing 105.**
+
+<details>
+<summary>Check the two jump distances in the 60-byte body</summary>
+
+We still need a [fixup](control.md#building-both-paths). This time
+`if,` leaves the address of a four-byte field in the jump. Once we
+know the destination, we store the distance from the **end of that
+field** to the destination. Count bytes from the start of the body.
 
 | Bytes | Effect |
 |---|---|
@@ -152,12 +188,7 @@ Count bytes from the start of the body.
 | 39–56 | Push 105 |
 | 57–59 | Return |
 
-Check the size by replacing the last line with `here ' choose - die`.
-Tick gives the start of the body and `here` its end. Expect status 60.
-Remove the `include` line and the same definition takes 69 bytes.
-For a zero input, the old `0branch` returns to byte 48. The new
-jump goes to byte 39. **Both land on the instruction that starts
-pushing 105.**
+</details>
 
 **Your turn.** Restore the `include` line in `choose.fth`. Replace both
 remaining lines with a definition of `select ( a b flag -- result )`
@@ -443,27 +474,14 @@ seed-over code: over  here code-start !
 </details>
 
 What about the call to `find` already compiled into [tick](library.md)?
-Tick still calls the original address of `find`. The line
-`' find ' fh-find native!` replaces the first five bytes there
-with a jump to `fh-find`, which uses a hash table to narrow the search.
+Tick still calls the original address. Save that address before
+the `include`, then read the first byte there afterward. Will it
+be the same byte?
 
-It must still return the code address of the newest exact match
-and leave its [header](reader.md#follow-the-links) in `LAST_FOUND`.
-An old header for `dup` would hide the immediate bit.
-
-To index the words already in memory, `fh-prev` follows the same
-links as the seed. Divide the tag by two, dropping the remainder.
-For a nonzero distance, subtract it from the header address. For
-zero, `ptr@` reads the full link four bytes before the tag. It uses
-`@` to fetch eight bytes and masks off the four extra bytes
-starting at the tag.
-
-<details>
-<summary>Test an old call after the code changes</summary>
-
-Run this job with the library. The first line saves the address
-of `find`. Each `' letter` runs the same tick. Which definition of
-`letter` should it find each time?
+Save this as `letter.fth` and run `./seed-forth forth/010-lib.fth letter.fth`.
+Each `' letter` runs the same tick. Which definition of `letter`
+should it find each time? Use `echo $?` to read the status.
+Then remove the `include` line and run the file again.
 
 ```forth example=library status=233 output=Hi
 ' find constant old-find
@@ -475,10 +493,35 @@ include forth/020-cc-arena.fth
 old-find c@ die
 ```
 
+<details>
+<summary>Compare the first byte in both runs</summary>
+
 Expect `Hi`. The last line reads the first byte at the saved
 address. The status is 233 (hex `E9`), the first byte of the
-jump. Remove the `include` line. The output stays `Hi` but the
+jump. Without the `include` line the output stays `Hi` but the
 status becomes 147 (hex `93`), the original `xchg eax, ebx`.
+
+</details>
+
+Tick finds the newest definition of `letter` in both runs. Only
+the exit status reveals that the code at the old address changed.
+The line `' find ' fh-find native!` overwrites the first
+five bytes of `find` with a jump to `fh-find`. Even an old call
+now uses a hash table to narrow the search.
+
+The new search must still return the code address of the newest
+exact match and leave its [header](reader.md#follow-the-links) in
+`LAST_FOUND`. An old header for `dup` would hide the immediate bit.
+
+<details>
+<summary>How does the hash table pick up words already in memory?</summary>
+
+To index those words, `fh-prev` follows the same links as the seed.
+Divide the tag by two, dropping the remainder. For a nonzero
+distance, subtract it from the header address. For zero, `ptr@`
+reads the full link four bytes before the tag. It uses `@` to
+fetch eight bytes and masks off the four extra bytes starting at
+the tag.
 
 </details>
 
@@ -698,7 +741,11 @@ immediately. In that case even the first eight bytes stay unused.
 
 </details>
 
-What happens to the library if the kernel clears the arena?
-An old word might still jump to an address in that memory. On
-Linux the whole process ends together. On [the direct boot](boot.md),
-we need the library again for the next job.
+Once both calls are patched, the compiler stops using the list.
+The entries still take up space until the arena is reset.
+How long do we need the code that speeds up `find`?
+
+On Linux the whole process ends with the job. On
+[the direct boot](boot.md), the kernel clears the job's memory and
+calls the same library again. Think back to the jump we found at
+the old address of `find`. Where would it take the next job?

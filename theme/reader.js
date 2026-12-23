@@ -157,5 +157,14 @@
     });
     details.append(list);
     nav.append(details);
-    sections[0].before(nav);
+    // Keep the opening question with its examples and any answer disclosure.
+    let opening = titles[0].nextElementSibling;
+    if (opening?.matches("p")) {
+        while (opening.nextElementSibling?.matches("pre, .book-listing-label, .table-wrapper, details")) {
+            opening = opening.nextElementSibling;
+        }
+        opening.after(nav);
+    } else {
+        sections[0].before(nav);
+    }
 })();

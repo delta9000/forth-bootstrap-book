@@ -1,31 +1,33 @@
 # Branches and the outer interpreter
 
-The word [`execute`](library.md#where-should-execute-return) puts a
-chosen address on the return stack. To make a decision inside a
-word, we need two possible addresses and a way to pick one.
+The interpreter runs `if,` on the first line. The number it needs
+to make a decision won't arrive until the second. How can that work?
 
-Read `if, 72 else, 105 then,` as a choice. It consumes a cell called
-the **flag**. A nonzero flag selects 72 and zero selects 105. The paths
-meet at `then,`. The commas belong to the names.
-
-The word `emit` pops a cell and prints its low byte. ASCII 72 is `H`,
-105 is `i`, and `nl` pushes a newline. Predict the output, save this as
-`choose.fth` and run `./seed-forth forth/010-lib.fth choose.fth`.
+Predict the two letters. Each call to `choose` takes one cell, the
+**flag**. A nonzero flag selects 72 (`H`) and zero selects 105 (`i`).
+The paths meet at `then,`. The commas belong to the names.
+The word `emit` pops a cell and prints its low byte. The word `nl`
+pushes a newline.
 
 ```forth example=library status=0 output=Hi\n
 : choose if, 72 else, 105 then, ;
 1 choose emit 0 choose emit nl emit
 ```
 
-Expect `Hi` and a newline. Each call replaces the flag with one
-character, preserving everything below it.
+Save this as `choose.fth` and run `./seed-forth forth/010-lib.fth choose.fth`.
+You should see `Hi` and a newline. Swap the two flags and run it
+again. The same definition now prints `iH`.
 
 ## Building both paths
 
-When the interpreter reads `if,`, where is the flag? It's still
-on the next line of `choose.fth`. The immediate words `if,`, `else,`
-and `then,` run while we define `choose`. They build both paths.
-We supply the flag when we call `choose`.
+On the first line, `if,` **writes a call** to `0branch`. On the
+second line, `0branch` **reads the flag** each time `choose` runs.
+Each call replaces the flag with one character and leaves the cells
+below it alone.
+
+The words `if,`, `else,` and `then,` are immediate. They run while
+we define `choose` and build both paths. Each branch needs a place
+to go. The first problem is that `if,` hasn't seen the second path yet.
 
 Let B be the address of the first instruction in `choose`. The
 library's [own interpreter](#who-reads-the-next-token) has taken
@@ -43,10 +45,13 @@ Follow `here` down the table as the interpreter writes the body.
 | `105` | 48–65 | Push 105 |
 | `;` | 66–68 | Return |
 
-When `if,` writes the call to `0branch`, the second path has no
-address yet. So `if,` reserves eight bytes after the call and
-leaves B+7 on the data stack. This **fixup** tells us where to
-write the destination once we know it.
+The trick is to save **where to write the address**. This is a
+**fixup**. The word `if,` reserves eight bytes after its call and
+leaves B+7 on the data stack. When `else,` reaches the start of
+the second path, it writes B+48 into that cell.
+
+<details>
+<summary>Follow both fixups on the data stack</summary>
 
 Compiling `72` leaves B+7 on the stack. Then `else,` writes a call
 to `branch` to skip over the second path and reserves another cell
@@ -57,10 +62,15 @@ Why is there no row for `then,`? Compiling `105` has already
 advanced `here` to B+66. The word `then,` stores B+66 at
 B+40 without advancing `here`. Both paths now lead to the return.
 
+</details>
+
 ## Taking one path
 
-We've pushed 72 and called `branch`. Its return address, B+40,
-points to data. Where must `branch` return to skip the push of 105?
+Follow `1 choose` in the table. We've pushed 72 and called `branch`.
+Its return address, B+40, points to data. Like
+[`execute`](library.md#where-should-execute-return), `branch` can
+put a different address on the return stack. Where must it return
+to skip the push of 105?
 
 On paper, fill the gap in `: branch ___ ;` with three words.
 Your definition should still work if the second path grows longer.
@@ -84,14 +94,22 @@ processor back to B+40 to run the target cell as code.
 
 </details>
 
-The jump takes us to B+66, **stored at B+40**. Now go back to the
-first call in `choose`. When `choose` runs, how can `0branch` pick a
-return address using only arithmetic, logic and stack operations?
+Now trace the first call in `choose`. The return address of
+`0branch`, B+7, gives us both possible destinations.
 
-Its return address, B+7, gives us both possible destinations.
-Stepping over the eight-byte cell takes us to B+15. Fetching the
-cell gives B+48. The difference is 33 bytes, so we can start at
-B+15 and add either 33 or zero.
+- For `1 choose`, step over the eight-byte cell to B+15. Push 72,
+  then use `branch` to skip the other push.
+- For `0 choose`, fetch the address stored in the cell. That takes
+  us straight to B+48 to push 105.
+
+Both paths return at B+66. To see how the interpreter uses this
+same choice, follow [the next token](#who-reads-the-next-token).
+
+<details>
+<summary>How can 0branch pick an address without a branch of its own?</summary>
+
+The difference between B+15 and B+48 is 33 bytes. Start at B+15
+and add either 33 or zero.
 
 The word `0=` turns the flag into a **mask**. For a zero flag it
 sets all 64 bits. For any other flag it clears them all. The word
@@ -115,6 +133,8 @@ for both the subtraction and the addition, so `dup >r` saves a copy
 on the return stack. Then `- and` subtracts B+15 from B+48 and masks
 the difference. Finally `r> + >r` adds the result to the saved B+15
 and puts the chosen address on the return stack.
+
+</details>
 
 <details>
 <summary>Source for branches, loops and early returns</summary>
@@ -237,11 +257,15 @@ immediate
 
 ## Who reads the next token?
 
-The library uses this same pattern in its own interpreter. After
-looking up a word, it must choose what to do with the xt. Read
-`if, execute else, call, then,` like `choose`. For an immediate word
-or in interpret mode, `execute` runs the word. Otherwise `call,`
-writes a call for later.
+Why did the interpreter run `if,` on the spot? Look at the choice
+inside the library's `interpret` loop.
+
+`found-immediate? state @ 0= or if, execute else, call, then,`
+
+After a successful lookup, the word's code address (xt) is on the
+stack. If the word is immediate or we're in interpret mode,
+`execute` runs it now. Otherwise `call,` writes a call for later.
+What happens if we write a word that needs to read the next token?
 
 <details>
 <summary>Source for data addresses, deferred words and literal emission</summary>
@@ -463,16 +487,21 @@ and run `./seed-forth forth/010-lib.fth glyph.fth`.
 1 choose emit 0 choose emit nl emit
 ```
 
-The interpreter writes a call to `glyph,` for later. That leaves
-`H` for the interpreter itself to look up. It finds no such word,
-prints `H?` and exits with status 2. Can you add one word to the
-first line to make `glyph,` run while we compile `choose`?
+The job prints `H?` and exits with status 2 before either call to
+`choose`. While compiling `choose`, the interpreter treats `glyph,`
+as an ordinary word. It writes a call for later, so `char` hasn't
+run. The interpreter reads `H` itself and can't find a word by
+that name.
+
+The library word `immediate` marks the newest definition so
+it runs during compilation. Where on the first line would you
+put it to let `glyph,` read `H` first?
 
 <details>
-<summary>Hint about the newest definition</summary>
+<summary>Hint about the semicolon</summary>
 
-The library word `immediate` marks the newest definition. On which
-side of `;` will the interpreter run it instead of compiling a call?
+On which side of `;` will the interpreter run `immediate`
+instead of compiling a call to it?
 
 </details>
 
@@ -485,11 +514,14 @@ side of `;` will the interpreter run it instead of compiling a call?
 1 choose emit 0 choose emit nl emit
 ```
 
-`immediate` sets bit 0 in the newest word's tag. Now the interpreter
-runs `glyph,` while compiling `choose`. The word `char` consumes `H`
-and pushes 72. Then `compile-literal` writes the same 18-byte push
-of 72 at B+15. The interpreter picks up at `else,`. Run the revised
-job to get `Hi` and a newline.
+Run the revised job to get `Hi` and a newline. After `;` we're back
+in interpret mode, so `immediate` runs and sets bit 0 in the tag of
+`glyph,`. When the interpreter meets `glyph,` inside `choose`, that
+bit makes it run `glyph,` at once.
+
+Now `char` consumes `H` and pushes 72. Then `compile-literal` writes
+the same 18-byte push of 72 at B+15. The interpreter picks up at
+`else,`.
 
 </details>
 
@@ -842,6 +874,8 @@ persists across files.
 
 </details>
 
-An included file can also define new words. Next we'll load new
-definitions of `if,`, `else,` and `then,`, then [compile the same
-`choose` again](arena.md).
+In the last test the included file supplied a number and the
+parent printed it. The included file can also supply new definitions
+of `if,`, `else,` and `then,`. Keep the original two lines of
+`choose.fth` handy. We'll [compile the same choice again](arena.md)
+and measure how many bytes it takes.

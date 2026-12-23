@@ -1,10 +1,23 @@
 # Give main a caller
 
-Imagine that another function wants the answer we just
-computed. Our last nine bytes would end the process before
-the caller could use it. Move those bytes into a small
-**entry routine**. Let it call `main`, wait for the result
-in `eax` and only then ask Linux to exit.
+If `main` gives 42 back to its caller, who tells Linux to exit?
+Predict the status we'll see when we take the exit instructions
+out of `main`.
+
+After the [Bash setup](cc-first.md#set-up-the-file), try the
+version with a caller.
+
+```sh
+printf '%s\n' 'int main(void) { return 42; }' | build main
+```
+
+Expect **226 bytes** and `exit 42`. Keep `"$work/out"` for the
+byte check below.
+
+Our nine exit bytes now belong to a small **entry routine**.
+It calls `main`, waits for the result in `eax` and hands that
+result to Linux. Follow the call down to `main` and back up
+to the instruction just after the call.
 
 ```text
 entry    call main        ← save the address of the next instruction
@@ -15,11 +28,21 @@ main     compute 42
 
 ## Turn the result into a return
 
-The bootstrap has words for starting and ending a function.
-Layer 110 gives us the bookkeeping, 112 and 115 read statements
-and declarations, and 117 through 119 supply entry, initialization
-and system calls. We'll use their instruction writers with our
-own parser first.
+A call saves an address. How does `main` get back to it?
+Look for `cc-emit-epilogue` in the two words below.
+
+If you're typing along, remove the final `simple` from your
+`math` step and keep the definitions.
+
+<details>
+<summary>What the six includes supply</summary>
+
+Layer 110 gives us the bookkeeping for functions, 112 and 115
+read statements and declarations, and 117 through 119 supply
+entry, initialization and system calls. We'll use their
+instruction writers with our own parser first.
+
+</details>
 
 ```forth step=main
 include cc/110-cc-decl.fth
@@ -55,12 +78,9 @@ fallback return of zero. Our explicit return will skip it.
 
 ## Put the caller first
 
-We used the file size for both lengths in the ELF header.
-What if a program needs more memory than that? The bootstrap can reserve extra zeroed space after
-the file's contents. Its entry code needs the address just
-past that space. We can now use `cc-finalize-elf`, which
-patches that address as well as the two lengths. Our
-98-byte program had no instruction to patch for this purpose.
+When we write the call, we don't yet know where `main` will
+start. Leave a blank for the distance. Which word can fill it
+once `main,` has saved the address?
 
 ```forth step=main
 defer program
@@ -78,38 +98,59 @@ defer program
 a helper for system calls. Both come before `program`, whose
 action we set to `main,`. After it runs, `cc-ni-finish` finishes
 the routine that initializes objects and `cc-patch-call-main`
-fills in the call. There are no global objects here, so
-`cc-finalize-globals` has no data to append.
+fills in the call.
+
+<details>
+<summary>Why change how we finish the ELF file?</summary>
+
+A program can need more memory than the bytes in the file.
+The bootstrap can reserve extra zeroed space. The entry code
+needs the address just past that space. `cc-finalize-elf`
+patches that address as well as the two lengths in the header.
+Our 98-byte program had no instruction to patch for this purpose.
+
+There are no global objects here, so `cc-finalize-globals`
+has no data to append.
+
+</details>
+
+Add the run line.
 
 ```forth run=main
 compile-file
 ```
 
+If you're typing along, repeat the opening command with plain
+`build` in place of `build main`. Expect 226 bytes and `exit 42`.
+
+The load in `main` starts at offset 204, or `0xcc`. We used
+one `99` to fill the high half of the register pair. How many
+copies do you expect in the twelve bytes starting here?
+
 ```sh
-python3 ../tools/steps.py main > "$work/cc.fth"
-printf '%s\n' 'int main(void) { return 42; }' > "$work/answer.c"
-build < "$work/answer.c"
 od -An -tx1 -j204 -N12 "$work/out"
 ```
-
-The file has grown to 226 bytes and still exits with 42.
-The first load in `main` now starts at offset 204, or `0xcc`.
-The line below contains **two** copies of `99`.
 
 ```text
 b8 2a 00 00 00 99 99 8d 65 08 5d c3
 ```
 
+There are **two** copies of `99`. If you stop here, start
+with that pair when you come back. The next table will tell
+us where the load ends and the return begins.
+
 ## Who consumes the semicolon?
 
 Our `result,` checks the semicolon before emitting the return.
-Let's compare the bootstrap's order. It has to recognize
-`return;` as well as `return 42;`.
+The full compiler has to handle a bare `return;` in a `void`
+function too. After `cc-parse-stmt` reads `return`, the next
+token tells us whether there's an expression.
 
-In the full compiler, `cc-parse-stmt` has already read `return`. A function returning
-`void` can use a bare `return;`, so `cc-parse-return` checks what
-comes next. Each `[char] ;` below supplies the character code 59
-for a C semicolon. The final `;` ends the Forth definition.
+<details>
+<summary>Read the two paths through cc-parse-return</summary>
+
+Each `[char] ;` supplies the character code 59 for a C
+semicolon. The final `;` ends the Forth definition.
 
 ```forth excerpt=cc/110-cc-decl.fth lines=355-368
 : cc-parse-return
@@ -128,9 +169,11 @@ for a C semicolon. The final `;` ends the Forth definition.
   then, ;
 ```
 
-For a bare `return;`, `cc-next-token-keep` consumes the semicolon
-and the statement needs no more tokens. In our program it reads
-`42`, so the `else,` branch gives that token back to `cc-parse-expr`.
+</details>
+
+For a bare `return;`, the parser takes the semicolon right
+away. In our program it reads `42`, so it gives that token
+back to the expression parser.
 
 Each row shows the state after one action on
 `int main(void) { return 42; }`.
@@ -169,8 +212,9 @@ The first `99`, at `0xd1`, comes from the
 The value 42 fits in 32 signed bits, so the compiler
 can load `eax` and use `cdq` to fill in `edx`.
 
-For the second `99`, at `0xd2`, find the line after `cc-parse-expr`.
-`cc-native-return-type @` fetches the type declared for `main`.
+At `0xd2`, the expression is complete. The second `99` belongs
+to the return. In the full parser, `cc-native-return-type @`
+fetches the type declared for `main`.
 That's a four-byte `int`, so `cc-emit-convert-edx:eax` asks
 `cc-emit-extend-eax` to extend the low four bytes. The type is
 signed, so the word writes `cdq` again. It does this even when
@@ -190,16 +234,20 @@ nothing. The last five bytes form the epilogue.
 | `0xd6` | `5d` | Recover the caller's frame pointer. |
 | `0xd7` | `c3` | Return to the caller. |
 
+The byte `c3` tells the processor to take the saved return address.
+The caller can now use 42 in `eax` as the exit status.
+
+<details>
+<summary>Why skip eight bytes when main has no locals?</summary>
+
 Each call gets its own stretch of stack, its **frame**.
 While the function runs, `esp` moves with each push and pop.
 The **frame pointer** `ebp` gives us a fixed point to measure from.
 
-Why does `lea esp, [ebp+8]` at `0xd3` need that `08` when `main`
-has no local variables? Follow the stack pointer `esp` down
-from the caller's first argument. The `call` pushes a four-byte
-return address. The **prologue** at the start of `main` saves the
-caller's frame pointer with `push ebp`, then leaves eight bytes
-unused with `sub esp, 8`. The next instruction, `mov ebp, esp`,
+Follow the stack pointer `esp` down from the caller's first argument.
+The `call` pushes a four-byte return address. The **prologue**
+saves the caller's frame pointer with `push ebp`, then leaves
+eight bytes unused with `sub esp, 8`. The next instruction, `mov ebp, esp`,
 sets the new frame pointer at the low end of that gap.
 
 | Start address | Bytes | Contents |
@@ -215,14 +263,18 @@ the first parameter. Read the table from the bottom up in
 eight-byte steps. The gap fills slot −1 and the two saved values
 share slot −2. That puts the first argument exactly in slot −3.
 
-The `lea` sets `esp` to `ebp + 8`, skipping any locals and the gap.
+At `0xd3`, `lea esp, [ebp+8]` skips any locals and the gap.
 `pop ebp` restores the caller's frame pointer and advances `esp`
 four bytes to the return address. Then `ret` takes that address
 off the stack and resumes the caller with 42 still in `eax`.
 
+</details>
 
-Our parser and the full parser read the semicolon at different
-times. Should that change any output bytes? Let's [compare the files](load.md).
+**Next time**, keep the 226 bytes in `"$work/out"` and
+[compare the files](load.md). If you've opened a new shell,
+repeat the setup and the opening `build main` command first.
+Will the different timing of the semicolon check change a
+single byte?
 
 ## Source for statements and return
 

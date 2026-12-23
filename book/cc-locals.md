@@ -1,15 +1,31 @@
 # Where does x keep its value?
 
-The first time we meet `x`, we have 21 to put away. The next
-two times, we want it back.
+There's only one `x` to store. How many times will the processor
+have to find its address?
 
 ```c example=compiler status=42
 int main(void) { int x = 21; return x + x; }
 ```
 
-Could the compiler remember that `x` means 21? Imagine adding
-`x = x + 1;` before the return. We'd need 21 on the right of
-`=` and 22 in the sum. Let's give this **local variable** a
+Mark each place in the line where you expect a read or a write.
+Predict how many copies of `8d 45 f8` you'll see. Those three
+bytes find the address of `x`.
+
+Use the [Bash setup](cc-first.md#set-up-the-file) and save the C
+above in `"$work/test.c"`.
+
+```sh
+build locals < "$work/test.c"
+od -An -tx1 -j200 -N38 "$work/out"
+```
+
+Expect 272 bytes and `exit 42`. Look for the three copies of
+`8d 45 f8`. The first gives us a place to put 21. The other
+two let us get it back.
+
+Could the compiler just remember that `x` means 21? Imagine
+adding `x = x + 1;` before the return. We'd need 21 on the right
+of `=` and 22 in the sum. Let's give this **local variable** a
 place in the frame of `main`.
 
 ## Read a whole block
@@ -25,10 +41,13 @@ This time we'll change two of them.
 2. Inside `cc-parse-compound`, `cc-parse-stmt-fwd` will call
    `basic`. It can recognize a declaration as well as a return.
 
-For `x + x` we need the full expression parser. Our `sum`
+For `x + x` we need a parser that accepts names. Our `sum`
 could only start a product with a number. By calling the
 bootstrap's `cc-parse-return` we get its `cc-parse-expr` too,
 including the rule for a name.
+
+If you're typing along, remove the final `compile-file` before
+adding these definitions.
 
 ```forth step=locals
 8388608 cc-arena-map
@@ -74,6 +93,11 @@ So `cc-ninstall-symbol` records `x` as a local of type `int`
 in slot 0. We can look up that entry by name in the compiler's
 **symbol table**.
 
+When `main` runs, the prologue sets the frame pointer `ebp`
+to a fixed address. The stack pointer `esp` moves as we push
+and pop values. Measure from `ebp` to find the same local
+every time.
+
 Slot 0 starts eight bytes below `ebp`. Slot 1 starts another
 eight bytes down. The address of any slot is
 `ebp − 8 × (slot + 1)`.
@@ -92,30 +116,18 @@ into the prologue at `0xc8`.
 
 ## Store once and read twice
 
-Run the stage on the original program.
+Finish the compiler with the same run line as before.
 
 ```forth run=locals
 compile-file
 ```
 
-Use the [build function](cc-first.md#try-it) in the same shell.
-Save the C example above in `"$work/test.c"`.
+Test your own version with `build < "$work/test.c"`, then repeat
+the [byte check](#where-does-x-keep-its-value).
 
-```sh
-python3 ../tools/steps.py locals > "$work/cc.fth"
-build < "$work/test.c"
-```
-
-Expect 272 bytes and `exit 42`. Inspect the frame size and
-the first instructions that use it.
-
-```sh
-od -An -tx1 -j200 -N38 "$work/out"
-```
-
-Find `8d 45 f8` three times in the executable. Each time,
-the processor puts the address of `x` in `eax`. The last byte,
-`f8`, gives the signed distance −8.
+After the four bytes for the frame size comes the first
+`8d 45 f8`. It puts the address of `x` in `eax`. The last
+byte, `f8`, gives the signed distance −8 from `ebp`.
 
 At file offset `0xcc` we need that address for **initialization**.
 The processor saves it on the stack, loads 21 into `eax`, then
@@ -142,7 +154,13 @@ there. That's **assignment**.
 Insert `int y = x; int z = 5; x = x + z;` before
 the return. Replace `x + x` with `x + y`. Predict the frame
 size, the address that receives the last store and the exit
-status. Then run it.
+status. Save the changed C. This time read to the end of the
+file so you can see the last store.
+
+```sh
+build locals < "$work/test.c"
+od -An -tx1 -j200 "$work/out"
+```
 
 <details>
 <summary>Hint about the copy</summary>
@@ -162,5 +180,6 @@ in `y` stays 21, so the status is 47.
 
 </details>
 
-What if an [`if` block](cc-branch.md) declares another `x`? Which slot will
-we read inside the block, and which one after it?
+We found the same slot three times even as the stack moved.
+What if an [`if` block](cc-branch.md) declares another `x`?
+Which slot will we read inside the block, and which one after it?

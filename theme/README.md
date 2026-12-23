@@ -50,14 +50,20 @@ Bold definitions and control words and italic comments retain structure
 in monochrome. Light/rust and coal/navy/ayu have separate palettes. Tests
 check every foreground against its background at WCAG's 4.5 to 1 threshold
 for small text. Print uses dark text on white.
-Aligned source scrolls horizontally on narrow screens; overflowing listings
-get a keyboard tab stop that is removed when the listing fits. Print softly
-wraps long lines. In `reader.js`, unmodified Left/Right events from any fenced
+On screen, links in prose and tables are underlined. Every fenced listing
+scrolls horizontally within the column even without JavaScript. The
+highlighter adds a keyboard tab stop to overflowing Forth and plain text
+listings and removes it when they fit. Print softly wraps long lines.
+In `reader.js`, unmodified Left/Right events from any fenced
 code listing stop before mdBook's chapter shortcut, leaving the browser's native
 scrolling, selection and editing action intact. This applies at scroll boundaries
 and after resizing to fit, so an extra arrow press cannot leave the chapter.
 Tab, modified keys, and chapter arrows outside listings keep their existing
 behavior. None of this inserts characters into copied code.
+
+The collapsed chapter outline follows the opening paragraph and any
+examples or answer disclosures immediately attached to it. On pages
+without an opening paragraph it precedes the first section.
 
 Run `./check.sh`, `mdbook build`, and
 `python3 tools/check-highlighting.py --html docs`. The latter checks actual

@@ -365,6 +365,25 @@ class ExecutedExamples(unittest.TestCase):
         self.assertEqual(bytes.fromhex(original), bytes.fromhex("b8 2a 00 00 00 99 99 8d 65 08 5d c3"))
         tryit.check_pair(bytes(0xcc) + bytes.fromhex(original), bytes(0xcc) + bytes.fromhex(changed))
 
+    def test_byte_puzzle_tracks_both_solutions(self):
+        chapter = (edition.BOOK / "cc-program.md").read_text()
+        # The checker collects these two results in publication order.
+        programs = re.findall(r"^```c example=compiler status=42\n(.*?)^```", chapter, re.M | re.S)
+        self.assertEqual(programs, [f"int main(void) {{ return {n}; }}\n" for n in (298, 554)])
+        self.assertIn("| Return | 204 | 205 | **206** | 207 | 208 |", chapter)
+        for n in (42, 298):
+            row = next(line for line in chapter.splitlines() if line.startswith(f"| {n} |"))
+            octets = bytes.fromhex(" ".join(re.findall(r"`([0-9a-f]{2})`", row)))
+            self.assertEqual(octets, b"\xb8" + n.to_bytes(4, "little"))
+        third = b"\xb8" + (554).to_bytes(4, "little")
+        self.assertIn(f"`{third.hex(' ')}`", chapter)
+        base = bytes(204) + b"\xb8\x2a\0\0\0" + bytes(17)
+        changed = base[:204] + third + base[209:]
+        tryit.check_pair(base, changed, groups=2)
+        for bad in (changed[:-1], changed + b"x", base[:206] + b"\x01" + base[207:]):
+            with self.assertRaisesRegex(ValueError, "0xce"):
+                tryit.check_pair(base, bad, groups=2)
+
     def test_only_the_second_byte_of_the_operand_changes(self):
         original = bytes(226)
         variant = bytearray(original)
