@@ -2,19 +2,19 @@
 
 How do you build a C compiler on a machine that has none?
 
-Start with a **seed** small enough to write by hand. Ours is an
-854-byte program for i386, the 32-bit x86 architecture. That count
-includes the executable headers. The seed knows 21 Forth operations,
-called **words**. Here's a complete file it can run.
+Start with a **seed**, a program small enough to write by hand.
+We can fit the first eleven Forth operations, called **words**, in
+a 512-byte boot sector. One of them is `+`. Later we'll add
+`syscall6`, a word that lets us ask the operating system to do
+something. Here we ask it to end the program.
 
 ```forth example=seed status=42
 21 21 + 0 0 0 0 0 1 syscall6
 ```
 
-This program adds 21 to itself and exits with status 42. By the
-end of the book the same seed will run a C compiler written in Forth.
-Give that compiler one line of C and it will produce an executable
-that also exits with status 42.
+The program adds 21 to itself and exits with status 42. We'll
+teach Forth enough words to compile C. Give it this one line and
+it will produce an executable that also exits with status 42.
 
 ```c
 int main(void) { return 42; }
@@ -27,25 +27,33 @@ another compiler, TinyCC.
 ## The whole bootstrap on one page
 
 A **bootstrap** builds each tool with the tools already at hand.
-The table follows the default boot. Read from the top and ask
-at each step, **what can we run now?**
+Follow the boot that starts in Forth. As you read down the table,
+ask **what can we run now?**
 
 | What runs | What it gives us |
 |---|---|
-| [Boot sector](tinycc.md#what-starts-the-machine) | These 512 bytes assemble the rest of the builder-hex0 kernel from hexadecimal text. |
-| Kernel assembler | The 854-byte Forth seed. |
-| [Forth seed](compiler-loop.md) | Machine code for new Forth words. Each new word can help define the next. |
-| [Forth library](library.md) | Words that read files, choose between instructions and reserve memory. |
+| [Boot sector](tinycc.md#what-starts-the-machine) | The first 512 bytes read Forth text and compile new words into machine code. |
+| [Forth words](compiler-loop.md) | Enough operations to load the library, including words to multiply and look up names. |
+| [Forth library](library.md) | Words to choose between instructions, work with arrays and read files. |
+| Assembler written in Forth | A kernel, the part of the operating system that runs programs and handles system calls. |
 | [C compiler written in Forth](load.md) | A command runner, the tools to prepare the C sources and the first working TinyCC. |
 | [TinyCC](tinycc.md#compare-the-right-files) | Successive builds of TinyCC itself. At `tcc-boot1` we can match a compiler built by another route. |
 
-Could the boot sector itself run Forth? [It can](tinycc.md#what-starts-the-machine).
-That changes the first two rows. We get the same 854-byte seed.
+The **dictionary** pairs each word's name with its code. One
+word we'll follow, `cell[]`, helps assemble the kernel. After the
+kernel starts, the C compiler calls that same word to calculate
+where to store the address of a function.
 
-We'll start in the middle, with Linux running the seed. The last
-chapter puts the pieces together in one boot. If you can read a
-short C function, you can follow along. We'll learn Forth and i386
-as we go. You can leave the full source listings closed.
+For the exercises we'll start with Linux already running. We'll
+use the 854-byte seed from the project's default boot. It's an
+i386 executable for 32-bit x86, with all 21 words the library
+needs. This lets us try a file, change a word and try again
+without rebooting. The last chapter follows the dictionary from
+the boot sector into the compiler and compares the two boots.
+
+If you can read a short C function, you can follow along. We'll
+learn Forth and i386 as we go. You can leave the full source
+listings closed.
 
 ## Try the first file
 

@@ -4,11 +4,11 @@
 [Follow 42 through the compiler](book/load.md#follow-42-from-text-to-exit-status) ·
 [Compare the two builds](book/tinycc.md) · [Contents](book/SUMMARY.md)
 
-How can you build a C compiler when you have none? Follow one value
-through an 854-byte i386 Forth, the library it loads, and a C compiler
-written in that Forth. Follow the same compiler into the build of
-TinyCC 0.9.26. The last chapter shows where this route first agrees
-with live-bootstrap's published bytes and what that comparison leaves open.
+How can you build a C compiler when you have none? Start with the
+eleven Forth words that fit in a boot sector. One dictionary grows
+from those words through a kernel assembler to a C compiler that
+builds TinyCC. Follow [one word through both jobs](book/tinycc.md#one-word-on-both-sides-of-the-kernel)
+and find out where the build first matches live-bootstrap's published bytes.
 
 If you can read a short C function, you can follow the main text with
 the full listings closed. Try each prediction before opening its answer.
@@ -38,12 +38,11 @@ git -C forth-bootstrap submodule update --init vendor/stage0-posix
 git -C forth-bootstrap/vendor/stage0-posix submodule update --init bootstrap-seeds
 ```
 
-[Two ways to get 42](book/start.md) builds the seed and runs a Forth
-file. The compiler exercises use the same seed, then run the i386
-executables it writes. The last chapter gives separate instructions
-and prerequisites for the host replay and the full builder-hex0 boot.
-It also shows how to [start in a 512-byte Forth](book/tinycc.md#what-starts-the-machine)
-and produce the same i386 seed without running hex0.
+[Two ways to get 42](book/start.md) uses the 854-byte i386 Forth
+from the default boot so you can run the exercises on Linux. The
+[direct boot](book/tinycc.md#what-starts-the-machine) loads the same
+library into the dictionary the BIOS sector started. The last chapter
+shows how to run both boots and compare their results.
 
 ## Check the edition
 
@@ -74,8 +73,10 @@ replays live-bootstrap or boots a kernel.
   counting from one. Excerpts contribute no bytes to the file.
 - `forth/layers.fth` supplies the compiler inventory. The check also
   accounts for every numbered source in `seed/`, `forth/` and `cc/`,
-  the load list itself, the three jobs used in the book and their two
-  drivers.
+  the load list itself, the three compiler jobs and their two drivers.
+  The last chapter also reconstructs `boot/resume.fth` and
+  `boot/answer.fth`. A regression test compares the register example
+  with the assembler and library definitions in the pinned checkout.
 - A fence marked `example=seed` or `example=library` runs as a named
   file. For `example=compiler` the checker compiles C, then runs the
   result. It compares status and both output streams. Use `hex=` for

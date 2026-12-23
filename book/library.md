@@ -106,6 +106,12 @@ To build `half` we need two addresses. The word `here-addr` gives us
 the address of the cell `HERE`. The word `here` fetches its contents,
 the address of the first free byte.
 
+Count the seed's cells from zero. `STATE` is cell 0, `LATEST` is
+cell 1 and `HERE` is cell 2. We can get the same address as
+`here-addr` with `2 state cell[]`. The library word `cell[]` swaps
+the index and the base address, multiplies 2 by 8 bytes per cell
+and adds the result to the base. That gives us `state 16 +`.
+
 Suppose `here` gives A. Trace `184 c,` through
 `: c, here c! here 1 + here-addr ! ;`. The byte store `c!` writes
 hexadecimal `B8` at A. The cell store `!` writes A+1 into `HERE`.
@@ -114,11 +120,12 @@ hexadecimal `B8` at A. The cell store `!` writes A+1 into `HERE`.
 <summary>Source for the cursor and the two writers</summary>
 
 ```forth file=forth/010-lib.fth
-\ forth/010-lib.fth — the Forth library on the i386 seed, built on its
-\ 21 machine-code words:
+\ forth/010-lib.fth — the library shared by the i386 seed and boot Forth.
+\ The default seed supplies these 21 words in machine code.
 \   dup drop swap >r r>   @ ! c@ c!   + nand 0= * /
 \   key token find   syscall6   state : ;
-\ Loaded before any Forth-level vocabulary.
+\ The boot sector and the Forth source it reads from memory supply
+\ the same words before loading this library.
 \
 \ The seed is a program for a processor in 32-bit mode whose cells are
 \ 8 bytes (seed/SPEC.md); forth/CONTRACT.md specifies this file.  The top
@@ -129,14 +136,18 @@ hexadecimal `B8` at A. The cell store `!` writes A+1 into `HERE`.
 \ line.
 \
 \ Conventions:
-\   - Up to the outer interpreter (interpret, further down) this file is
-\     read by the seed's own loop (seed/000-seed.hex0).  It knows
-\     words and unsigned decimal numbers, and \ comments; nothing else.
+\   - Until interpret takes over, the seed loop (seed/000-seed.hex0)
+\     or the boot loop reads this file.  Both understand words,
+\     unsigned decimal numbers and \ comments.
 \     So there are no ( ) comments, negative or hex numbers above the
 \     hand-over.  Characters use char / [char], so no ASCII code needs a
 \     comment to explain it.
 \   - No seed address is typed in: the sysvar cells are found from the
 \     seed's state word, and its words' xts with ' (tick).
+
+\ cell[] ( i arr -- addr )  Address of cell i of an array of 8-byte cells —
+\ how every parallel-array table (macros, symbols, ...) is indexed.
+: cell[]  swap 8 * + ;
 
 \ ===== Words the seed leaves to the library =====
 \ Each of these was machine code in an earlier seed and needs none.

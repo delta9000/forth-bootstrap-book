@@ -27,7 +27,7 @@ class SourceContract(unittest.TestCase):
         self.src = Path(folder.name)
         self.layers = ["forth/020-cc-arena.fth", "cc/030-cc-io.fth"]
         self.files = {name: b"example\n" for name in
-                      [edition.SEED, edition.LIBRARY, *self.layers, *edition.JOBS]}
+                      [edition.SEED, edition.LIBRARY, *self.layers, *edition.JOBS, *edition.BOOT]}
         self.files[edition.LAYERS] = "".join(f"include {p}\n" for p in self.layers).encode()
         for path, data in self.files.items():
             target = self.src / path
@@ -168,6 +168,20 @@ class BuildComparison(unittest.TestCase):
                 self.assertGreaterEqual(int(first), 1)
                 self.assertLessEqual(int(last), len(lines))
                 self.assertEqual(body, "".join(lines[int(first) - 1:int(last)]), name)
+
+    def test_register_example_uses_the_pinned_forth_words(self):
+        chapter = (edition.BOOK / "tinycc.md").read_text()
+        kernel = (edition.SOURCE / "boot/kernel.fth").read_text()
+        self.assertIn("eax ebx mov,", kernel.splitlines())
+        definitions = []
+        for path, words in [(edition.LIBRARY, ["cell[]"]),
+                            ("boot/x86.fth", ["reg-no", "modrm,", "mov,"])]:
+            source = (edition.SOURCE / path).read_text()
+            for word in words:
+                # More than one definition may share a source line.
+                pattern = rf"^: {re.escape(word)} [^;\n]+;"
+                definitions.append(re.search(pattern, source, re.M)[0])
+        self.assertIn("```forth\n" + "\n".join(definitions) + "\n```", chapter)
 
     def test_tinycc_startup_wrapper(self):
         chapter = (edition.BOOK / "tinycc.md").read_text()

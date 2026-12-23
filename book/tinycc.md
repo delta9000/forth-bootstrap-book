@@ -216,81 +216,249 @@ source and it can build the next compiler.
 
 ## What starts the machine?
 
-In the exercises Linux ran the seed. For the default boot, start at
-the top of [our map](start.md#the-whole-bootstrap-on-one-page). The host
-assembles one executable for the disk, the 512-byte boot sector
-of **builder-hex0**.
+In the exercises, Linux was already running. Now start at the top
+of [our map](start.md#the-whole-bootstrap-on-one-page). How early
+can we use the library's [`cell[]`](library.md#where-the-next-byte-goes)?
+Follow it through the boot selected by `--forth`.
 
-The boot sector assembles the rest of the kernel from hex0 text.
-The kernel then reads three commands from the disk.
+The machine's firmware, the BIOS, loads sector 0. Its 512 bytes
+are the only program we supply in executable form on the disk.
+The code in `boot/sector.s` reads sectors 1 through 256 into
+memory, switches the processor to 32-bit mode and starts reading
+Forth text. The first eleven words include `:`,
+`dup`, `+` and `;`. We could already define `: twice dup + ;` here.
+As in the exercises, `21` is decimal and each cell holds 64 bits.
+The calling convention is the same too. The top cell lives in
+`edx:eax` and a padded return address takes one cell.
+
+Two files extend that dictionary. `boot/primitives.fth` uses
+`c,` to write machine code for words such as `*` and `syscall6`.
+`boot/reader.fth` supplies `key`, `token` and `find`. Counting only
+the 512 bytes would miss some work for a reader. These two files
+and `boot/resume.fth` spell out another 296 machine-code bytes as
+numbers. Each instruction has a comment. Run `python3 boot/test.py`
+with GNU binutils and QEMU to check those instructions. The
+test also stops inside the sector's `+` and checks that its return
+address leads back to `cell[]` before and after the kernel starts.
+
+Now we can load the same `forth/010-lib.fth` we used on Linux. There's
+no file to open yet. [`start-files`](control.md#crossing-a-file-boundary)
+sees a zero argument pointer, so `key` keeps reading from memory.
+
+Before we add the assembler, `boot/resume.fth` saves the address
+of the newest dictionary entry. Following its links will take us
+back through the library all the way to the words in the sector.
+
+### One word on both sides of the kernel
+
+Find `eax ebx mov,` in `boot/kernel.fth`. It tells the assembler to
+write an instruction that copies EBX into EAX. Here are the words
+that do the work, from the library and `boot/x86.fth`.
+
+```forth
+: cell[]  swap 8 * + ;
+: reg-no $7 and ;
+: modrm, reg-no swap cell[] c, ;
+: mov, $89 c, modrm, ;
+```
+
+`mov,` emits the opcode `89`. The next byte must name both registers.
+The assembler gives EAX the value `C0` and EBX the value `C3`.
+Follow `modrm,` with the stack top on the right. All values in
+this table are hexadecimal.
+
+| After | Stack | Why |
+|---|---|---|
+| `eax ebx` | `C0 C3` | The destination comes first. |
+| `reg-no` | `C0 03` | Keep the low three bits of the source. |
+| `swap` | `03 C0` | Give `cell[]` an index and a base. |
+| `cell[]` | `D8` | Adding eight times 3 to `C0` puts 3 in bits 3 through 5. |
+| `c,` | empty | Write the byte after `89`. |
+
+The assembler in `boot/assemble.fth` gives `c,` its own output
+cursor. The bytes `89 D8` go into the kernel. The dictionary
+stays intact. When a jump needs a label farther ahead, the first
+pass records label addresses. `resolve` in `boot/passes.fth` resets
+the cursor and rewinds the input to the kernel text. On the second
+pass the assembler can calculate every jump distance.
+
+Now the kernel starts. It reads files and commands from the disk
+starting at sector 257. Here are the two commands for the full build.
 
 ```text
-hex0 /seed/000-seed.hex0 /seed-forth
 /seed-forth /boot/start.fth
 /x86/bin/kaem --verbose
 ```
 
-Who writes the program on the third line? The first command,
-`hex0`, is part of the kernel. It reads two paths and assembles
-the Forth seed. When the shell starts a program, it can pass
-only **one argument**. So the second command gives the seed one
-file containing both the library and its first job.
+The kernel reserves file number 4 for `/seed-forth`. Reading it
+gives us the **resident dictionary**. These are the definitions
+kept in memory starting at `0x30000`. The last cell holds the link
+we saved before adding the assembler.
 
-That job loads the C compiler and builds the command runner
-`kaem` from C. It writes `/x86/bin/kaem`, the program the shell
-can now run on the third line.
+Running `/seed-forth` makes the kernel jump to `enter` in
+`boot/resume.fth`. There's no ELF to load. The word `resume` opens
+the file named by argument 1. This time `start-files` sees the
+argument list and switches `key` to file input.
 
-<details>
-<summary>Can the boot sector itself run Forth?</summary>
+The first command loads the compiler and builds `/x86/bin/kaem`,
+the command runner on the second line. When the compiler reaches
+a function body, `cc-native-function` in `cc/117-cc-native-program.fth`
+records its address.
 
-Yes. Replace the first two rows of the map with one. The BIOS loads
-a 512-byte Forth. That Forth reads text from disk and assembles both
-the kernel and the 854-byte seed in memory. The kernel already has
-a file called `/seed-forth` when it starts reading commands.
+```forth excerpt=cc/117-cc-native-program.fth lines=47-47
+  cc-here-vaddr nc-id @ cc-sym-val cell[] !
+```
 
-**Which command disappears?** Cross out the line beginning with
-`hex0`. Keep the other two. The two boots must produce identical
-copies of `/seed-forth`, all 854 bytes.
+The function's address waits underneath the symbol number and
+the base of the table. **The same `cell[]` that helped write `D8`**
+computes the address of the slot. Then `!` stores the function's
+address there.
 
-How can the sector encode a jump to a label it hasn't read yet?
-As with the call to `main`, we measure from the end of the
-instruction. This time we read the source twice. On the first
-pass we record the address of each label. On the second we use
-those addresses to fill in the distances.
+### What survives a second call?
 
-The sector has 16-bit cells and reads hexadecimal numbers. The
-seed has 64-bit cells and reads decimal numbers. Give both the
-definition `: twice dup + ;`. Which one gets 42 from `21 twice`?
+On each call, the kernel clears the job's working memory.
+Some library words still jump to faster versions there. What
+would happen if we called one now? We'd jump into cleared memory.
+So `resume` first restores the bytes those jumps replaced.
 
-In the sector, `21` means 33, so doubling it gives 66. The seed
-gets 42. We can watch it do that on a smaller disk. The kernel
-runs just one command, `/seed-forth /answer.fth`, and echoes the
-program name and argument on separate lines.
+Then `resume` puts the saved link back at the head of the dictionary.
+That takes the assembler out of the search. New words start at
+`0x0805A000` and link back to the resident words at `0x30000`.
+Each job loads the C compiler afresh. The library stays in place,
+along with a variable called `runs` that counts the calls.
 
-Try it from `forth-bootstrap/` with Python 3, GNU binutils for x86
-and `qemu-system-x86_64`. Allow 4 GiB for the guest.
+Try a shorter build that runs `/seed-forth /answer.fth` twice.
+Each time, `boot/answer.fth` builds this table and reads one entry.
+
+```forth excerpt=boot/answer.fth lines=3-5
+: twice dup + ;
+create answers  21 twice ,  22 twice ,
+runs @ 1- answers cell[] @
+```
+
+What number will it print each time? From `forth-bootstrap/`, use
+Python 3, GNU binutils for x86 and `qemu-system-x86_64`. Allow
+4 GiB for the guest.
 
 ```sh
 python3 boot/build.py --run
 ```
 
-Look for `/seed-forth`, `/answer.fth` and `42` on successive lines.
-Find `21 twice` in `boot/answer.fth`. Now open `boot/twice.fth`,
-which runs in the sector alone. Why does it say `15 twice`?
-The two files double the same number. Hexadecimal `15` is decimal
-21. See `boot/README.md` to try the two-sector disk.
+<details>
+<summary>Check the two calls</summary>
+
+The commas store 42 and 44 in consecutive cells. On the first
+call, `runs @ 1-` gives 0, so the program reads the cell at
+`answers` and prints **42**. On the second it gives 1, so the
+program reads eight bytes farther on and prints **44**. If the
+counter started over with each job, we'd see 42 twice.
 
 </details>
 
 <details>
-<summary>How one file gives the seed its first C job</summary>
+<summary>Follow the counter in the two source files</summary>
 
-The disk writer puts a newline between the [library](library.md)
-and the job below. At the end of the library, `include-job` checks
-for argument 2. On the first run `2 arg` gives zero, so the reader
-continues into the job in the same file. The job names the C files
-in order and uses the [same driver](load.md#where-does-compilation-end)
-that wrote our program for 42.
+Find `variable runs` below. It allocates one cell before the
+kernel starts. Then find `runs @ 1+ runs !` inside `resume`.
+This line executes each time the kernel calls Forth.
+
+```forth file=boot/resume.fth
+\ The compiler redirects some library words to faster code in its job
+\ arena. The kernel clears that arena between jobs. Undo the redirects
+\ before using any word that could still jump there.
+\
+\ One log entry holds two cells, the address and the original eight
+\ bytes. A native! writes five bytes. Undo in reverse order in case a
+\ word was patched twice. The log at B008 has room for 255 entries.
+: used $B000 ;
+: slot $B008 used @ + ;
+0 used !
+
+: remember
+  used @ 4080 = if, 3 die then,
+  dup slot !  @ slot 8 + !
+  used @ 16 + used ! ;
+: apply-patch native! ;
+: native!  >r dup remember r> apply-patch ;
+
+\ The only arithmetic used on the way back is the sector's own +.
+: unpatch
+  used @ 0= ?exit
+  used @ -16 + used !
+  slot 8 + @  slot @ !
+  unpatch ;
+
+\ A job can also redirect the library's deferred literal compiler.
+' push-imm64, constant default-literal
+' compile-literal defer-code-size + constant literal-hook
+variable runs
+: resume
+  unpatch
+  default-literal literal-hook !
+  $9710 @ latest !
+  $805A000 here-addr !
+  0 include-depth !
+  1 arg 0 0 open dup 0< if, 1 die then, input !
+  runs @ 1+ runs !
+  start-files
+  interpret ;
+
+\ The kernel jumps here with argc on the stack and argv just above.
+code: enter
+c{ BE 00 90 05 08 }              \ mov esi, 0x8059000
+c{ 8D 44 24 04 }                 \ lea eax, [esp+4]
+c{ 89 46 28 }                    \ mov [esi+40], eax
+c{ 31 C0 }                       \ xor eax, eax
+c{ 99 }                          \ cdq
+] resume [
+
+\ File 4 exposes the resident dictionary to the exporter. Its last
+\ cell points to the newest header so a reader can follow the links.
+\ The kernel reads the first two fields as adjacent 32-bit pointers.
+' enter $9700 !
+latest @ $9710 !
+latest @ ,
+here $9704 !
+```
+
+The job reads the counter. It never writes it.
+
+```forth file=boot/answer.fth
+\ The same job runs twice. Its table is fresh each time, but runs
+\ belongs to the dictionary the sector built before starting the kernel.
+: twice dup + ;
+create answers  21 twice ,  22 twice ,
+runs @ 1- answers cell[] @
+
+\ Print the tens digit, then subtract its contribution to get the units.
+: print-digit 48 + emit ;
+dup 10 / dup print-digit
+10 * - print-digit
+10 emit
+```
+
+</details>
+
+### The first job on either disk
+
+The default boot starts with builder-hex0's 512-byte sector.
+It assembles the kernel from hexadecimal text. The kernel runs
+one extra command before the two above.
+
+```text
+hex0 /seed/000-seed.hex0 /seed-forth
+```
+
+Here `/seed-forth` is the 854-byte executable from the exercises.
+The kernel's shell can pass only one argument. To give the seed
+both the library and the first job, the disk writer puts them in
+one file, `/boot/start.fth`, with a newline between them. On the
+Forth disk the library is already resident, so that file contains
+only the job. In both boots, `2 arg` gives zero on the first call
+and the interpreter reads the job that builds `kaem`.
+
+<details>
+<summary>How later commands select a different job</summary>
 
 Now look at the start of a later command, run by `kaem`.
 
@@ -303,10 +471,10 @@ opens that job. If it returns, `boot-only` sees the argument and
 exits before it can build `kaem` again.
 
 ```forth file=tinycc/jobs/build-kaem.fth
-\ tinycc/jobs/build-kaem.fth -- compile kaem on the first seed run.
-\ The disk writer appends this job to forth/010-lib.fth.  The shell
-\ passes only that file.  Later runs pass a second argument, the job
-\ the library has just read, and must stop here if that job returns.
+\ tinycc/jobs/build-kaem.fth -- compile kaem on the first Forth run.
+\ The seed reads the library and this job together in /boot/start.fth.
+\ The resident Forth already has the library, so its file holds just
+\ this job.  Later runs must stop here if the job in argument 2 returns.
 : boot-only  2 arg if, bye then, ; boot-only
 include forth/layers.fth
 
@@ -328,16 +496,26 @@ include tinycc/tool-compile.fth
 </details>
 
 By default `kaem` reads `kaem.run` in its current directory, here
-`/`. The script starts the seed repeatedly to build eleven tools. Those tools check, unpack and prepare the three source
-archives. The seed then runs the TinyCC job on the prepared sources
+`/`. The script calls `/seed-forth` repeatedly to build eleven tools.
+Those tools check, unpack and prepare the three source archives.
+Forth then runs the TinyCC job on the prepared sources
 (`tcc-0.9.26-1147-gee75a10c` and the library). This gives us
 the first TinyCC, `/usr/bin/tcc-mes`.
 
+Predict the final value of `runs`. Count one call for `kaem`, eleven
+for the installed tools and one for TinyCC. There's a wrinkle.
+Before we can build the installed versions of `ungz` and `untar`,
+we need early copies to unpack the source of the patching tool.
+Those two calls bring the total to **15**. The host follows the
+dictionary links to `runs` and checks that count after the boot.
+
 ## Compare the right files
 
-The live-bootstrap project builds its `tcc-mes` with MesCC, the
-C compiler in GNU Mes. We build ours with the compiler written in
-Forth. Both routes then follow `steps/tcc-0.9.26/pass1.kaem`.
+Either boot gives us the same `tcc-mes`, built with our compiler
+written in Forth. Now compare it with a build from another project.
+The live-bootstrap project builds its `tcc-mes` with MesCC, the C
+compiler in GNU Mes. Both projects then follow
+`steps/tcc-0.9.26/pass1.kaem`.
 `tcc-mes` builds `tcc-boot0`, which builds `tcc-boot1`, which builds
 `tcc-boot2`. The script installs that last build as `tcc`.
 
@@ -384,11 +562,11 @@ the reference for each check?
   live-bootstrap's `tcc-0.9.26.x86.checksums`. Of the 32 files the
   host reads back from the boot, only these eight are checked
   against those published digests.
-- The guest also sends back `/seed-forth`. The host checks its
-  digest against the [same pin we used at the start](start.md#try-the-first-file).
-  In the default boot two hex0 assemblers read the same text.
-  In the direct Forth boot the sector assembles the seed from
-  Forth source. All three results must match the same digest.
+- Both boots check the same 31 outputs. The **32nd file**,
+  `/seed-forth`, depends on the boot. The default checks the ELF
+  against the [pin from our first exercise](start.md#try-the-first-file).
+  With `--forth` the host checks the resident dictionary at export
+  time against the `resident.bin` entry in `boot/pins.sha256`.
 
 Suppose `tcc-boot1` already has the digest of the final `tcc`,
 and the final `tcc` still matches. Does the check pass?
@@ -408,8 +586,8 @@ features enabled.
 <summary>Reproduce the host comparison or the full boot</summary>
 
 Start in the pinned `forth-bootstrap/` checkout on x86-64 Linux with
-Python 3 and `curl`. The fourth archive is builder-hex0, used to make
-the disk. These scripts recreate their own output directories under
+Python 3 and `curl`. Only the default boot needs the fourth archive,
+builder-hex0. These scripts recreate their own output directories under
 `build-out/`.
 
 ```sh
@@ -447,11 +625,18 @@ without doing the build.
 
 **To start in Forth**, use the same checkout with GNU binutils for
 x86. This run needs only the three archives in `tinycc/SOURCES`
-and QEMU system emulation. It checks the same 32 files.
+and QEMU system emulation. Expect 31 shared outputs, the
+resident dictionary and a line beginning `resident Forth: 15 jobs`.
 
 ```sh
 QEMU_ACCEL=tcg tests/tinycc/one-boot-check.sh --forth
 ```
+
+To watch `cell[]` run, use `python3 boot/trace.py`. It stops at
+the first call during kernel assembly and in each compiler job.
+Watch the caller change from `modrm,` to `cc-macro-hash-reset`,
+which clears the macro table. The address of `cell[]` stays the
+same. This separate run ends inside the job that builds `tcc-mes`.
 
 </details>
 
@@ -462,27 +647,29 @@ a defect.
 
 ## Rebuild the path from memory
 
-Start with the default 512-byte boot sector. Draw the steps that lead to
-`tcc-boot1`. At each arrow, name the program that runs and what it
-writes. Which step first compiles C? When does TinyCC take over?
+Start with the 512-byte Forth sector. Draw the steps that lead
+to `tcc-boot1`. Where does `cell[]` first help us write an x86
+instruction? Which step first compiles C? When does TinyCC take over?
 
 <details>
 <summary>Check your sketch</summary>
 
-The boot sector assembles the kernel. The kernel assembles the
-Forth seed. The seed loads the Forth definitions of the C compiler.
-Its first C job builds the command runner `kaem`.
-Under `kaem` the seed builds the tools that prepare the sources,
-then builds `tcc-mes`. Now TinyCC takes over. `tcc-mes` builds
-`tcc-boot0`, which builds `tcc-boot1`.
+The sector reads Forth definitions, including the library and the
+assembler. The assembler uses `cell[]` to encode register numbers
+as it writes the kernel. The kernel calls back into the resident
+dictionary to run the first job. That job loads the compiler and
+builds `kaem` from C. Under `kaem`, Forth builds the tools that
+prepare the sources, then builds `tcc-mes`. Now TinyCC takes over.
+`tcc-mes` builds `tcc-boot0`, which builds `tcc-boot1`.
 
 If you drew a separate executable for the compiler written in
 Forth, look back at [the job that compiled 42](load.md#where-does-compilation-end).
-The seed loads and runs those definitions in the same process.
+The job loads and runs those definitions in the same process.
 
 </details>
 
-We began by asking an 854-byte seed to add 21 and 21. That same
-seed ran the Forth words that wrote the instructions for
-`return 42;` and built our first TinyCC. Two builds later, the
-digest of our `tcc-boot1` matches the one live-bootstrap published.
+The first 512 bytes could already double 21. Every time `cell[]`
+computes a slot, it still calls the `+` we started with. That
+dictionary grew to run the compiler that built our first TinyCC.
+Two builds later, the digest of `tcc-boot1` matches the one
+live-bootstrap published.

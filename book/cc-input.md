@@ -158,12 +158,12 @@ The value stays the same. The two extra letters
 \      it into the 2 MiB cc-src-buf, which the lexer walks via peek/next.
 \   B. Accumulate the output ELF into cc-out-buf via emit-byte / 4le / 8le
 \      with patch-byte / patch-4le for back-fixups.
-\   C. Share identifier classifiers, cell[], cc-name-find and workspace allocation.
+\   C. Share identifier classifiers, cc-name-find and workspace allocation.
 \   D. Collect the input paths. The driver writes the finished output.
 \
 \ Depends on 010-lib.fth: constant, variable, create, allot, [lit], if,/then,/else,,
 \   begin,/while,/repeat,, exit,, +, -, /, =, >, >=, 0=, 0<, +!, !, @, c!, c@,
-\   drop, dup, over, swap, >r, r@, r>, read, write, open, close, bytes-eq;
+\   drop, dup, over, swap, >r, r@, r>, read, write, open, close, bytes-eq, cell[].
 \   020-cc-arena.fth: cc-src-pos, cc-src-line, cc-die, cc-check-cap.
 
 \ ===========================================================================
@@ -234,8 +234,13 @@ variable cc-ra-n
 
 </details>
 
+Look for `cc-name-find` in the next listing. It searches two arrays
+using the [library's `cell[]`](library.md#where-the-next-byte-goes).
+At index 2 it reads the length 16 bytes into one array. If the length
+matches, it reads the name's address 16 bytes into the other.
+
 <details>
-<summary>Writing and patching bytes, comparing names and loading files · lines 82–235</summary>
+<summary>Writing and patching bytes, comparing names and loading files · lines 82–231</summary>
 
 ```forth file=cc/030-cc-io.fth
 \ ===========================================================================
@@ -300,10 +305,6 @@ variable cc-out-pos
 \ ident-cont? ( c -- f )  ident-start? or digit.
 : ident-cont?
   dup ident-start?  swap digit? or ;
-
-\ cell[] ( i arr -- addr )  Address of cell i of an array of 8-byte cells —
-\ how every parallel-array table (macros, symbols, ...) is indexed.
-: cell[]  swap 8 * + ;
 
 \ cc-name-find ( a u addrs lens count -- i | -1 )  Look the name a u up in
 \ a table kept as two parallel arrays, addrs (where each name's bytes are)
@@ -434,10 +435,10 @@ variable cc-input-count
 \ (030), except while an argument or a replacement is being built in a
 \ temporary buffer.
 \
-\ Depends on 010-lib.fth (open/close, digit?, bytes-eq, control flow),
+\ Depends on 010-lib.fth (open/close, digit?, bytes-eq, cell[], control flow),
 \ 020-cc-arena.fth (cc-src-line, cc-die, cc-check-cap) and 030-cc-io.fth
 \ (cc-in-buf, cc-src-buf, cc-src-init, cc-read-all, ident-start?/ident-cont?,
-\ cell[], cc-name-find).  #if's expression evaluator comes from
+\ cc-name-find).  #if's expression evaluator comes from
 \ 100-cc-expr.fth, through the deferred word cc-pp-eval.
 
 \ ===========================================================================
@@ -602,7 +603,7 @@ variable cc-pp-sink-depth
 \ ===========================================================================
 \ The macro table
 \ ===========================================================================
-\ Parallel arrays indexed by macro number (cell[], 030).  A macro's name
+\ Parallel arrays indexed by macro number (cell[], 010).  A macro's name
 \ and body are copied into cc-macro-pool: the source they came from may be
 \ an include-pool slot that the next #include at that depth overwrites.
 \   name-addr / name-len  the name; #undef sets the length to 0, so the

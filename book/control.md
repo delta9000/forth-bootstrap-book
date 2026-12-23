@@ -583,8 +583,9 @@ The original body has room, and all callers enter at its first byte.
 \ On builder-hex0 descriptor 0 is the boot disk's command stream.
 \ The seed reads the file named by its first argument.  On Linux use
 \     seed-forth forth/010-lib.fth JOB [ARG ...]
-\ In the boot, /boot/start.fth contains this library followed by the
-\ job that builds kaem.  Later runs name a job as argument 2.
+\ The seed reads this library and the kaem job from /boot/start.fth.
+\ The resident Forth reads only the job there.  Later runs name a job
+\ as argument 2.
 \ Memory comes from brk because builder-hex0's mmap returns 0.
 
 \ native! ( old new -- )  Make the word whose code is at old run new's code
@@ -622,18 +623,28 @@ The original body has room, and all callers enter at its first byte.
 
 </details>
 
-The library's last word, `include-job`, takes the path from argument 2.
-Inside a job, `include` takes a path from the next token. Both save
-the current file descriptor and switch input to the new file. At its
-end, `file-key` closes it, restores the saved descriptor and supplies
-a line feed.
+When should we install that jump? The library saves both code
+addresses as `key-xt` and `file-key-xt`. Its last word, `start-files`,
+checks `argv @` before using them.
+
+- While the boot sector reads source from memory, `argv @` is zero.
+  The memory reader stays in place.
+- In a process, `argv @` points to the list of arguments. Now
+  `start-files` installs the jump and calls `include-job`. If
+  argument 2 names a job like `choose.fth`, input switches to it.
+  With no second argument, reading continues in the current file.
+
+Inside a job, `include` takes a path from the next token. Both
+`include-job` and `include` use `included` to save the current file
+descriptor and switch to the new file. At its end, `file-key` closes
+it, restores the saved descriptor and supplies a line feed.
 
 <details>
 <summary>Source for arguments, nested input and the job</summary>
 
 ```forth file=forth/010-lib.fth
 \ ----- Input -----
-\ input ( -- a )  the cell holding the descriptor the seed's key reads.
+\ input ( -- a )  the input cell, a memory pointer at boot or a file descriptor.
 \ argv ( -- a )   the cell holding the address of the kernel's argv[0] slot.
 : input  state 32 + ;
 : argv   state 40 + ;
@@ -692,12 +703,18 @@ variable key-byte
 
 \ The seed's token reads every byte through key's code, so sending key to
 \ file-key is all it takes.
-' key ' file-key native!
+' key constant key-xt
+' file-key constant file-key-xt
 
 \ include-job ( -- )  Read the file named by the second argument.
 \ With no second argument, keep reading the current file.
 : include-job  2 arg dup if, included exit, then, drop ;
-include-job
+
+\ ARGV is zero while the boot sector reads from memory. A process has
+\ an argument vector, so its first file can take over the same reader.
+: start-files
+  argv @ if, key-xt file-key-xt native! include-job then, ;
+start-files
 ```
 
 </details>

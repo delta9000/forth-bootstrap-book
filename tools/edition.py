@@ -13,6 +13,7 @@ SOURCE = Path(os.environ.get("FORTH_BOOTSTRAP", ROOT / "forth-bootstrap")).resol
 SEED = "seed/000-seed.hex0"
 LIBRARY = "forth/010-lib.fth"
 LAYERS = "forth/layers.fth"
+BOOT = ("boot/resume.fth", "boot/answer.fth")
 JOBS = ("tests/cc/job.fth", "tinycc/tool-compile.fth",
         "tinycc/jobs/build-kaem.fth", "tinycc/jobs/tcc-first.fth", "tinycc/tcc-compile.fth")
 
@@ -110,7 +111,7 @@ def inventory(source):
     if sorted([SEED, LIBRARY, *layers]) != numbered or layers != sorted(
             layers, key=lambda path: Path(path).name):
         raise ValueError(f"{LAYERS} must include all numbered layers once in numeric order")
-    return [SEED, LIBRARY, *layers, LAYERS, *JOBS]
+    return [SEED, LIBRARY, *layers, LAYERS, *JOBS, *BOOT]
 
 
 def verify(files, source, status=False):
