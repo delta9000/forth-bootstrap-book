@@ -27,8 +27,8 @@ another compiler, TinyCC.
 ## The whole bootstrap on one page
 
 A **bootstrap** builds each tool with the tools already at hand.
-Follow the steps from the top of the table. At each step, ask
-**what can we run now?**
+The table follows the default boot. Read from the top and ask
+at each step, **what can we run now?**
 
 | What runs | What it gives us |
 |---|---|
@@ -38,6 +38,9 @@ Follow the steps from the top of the table. At each step, ask
 | [Forth library](library.md) | Words that read files, choose between instructions and reserve memory. |
 | [C compiler written in Forth](load.md) | A command runner, the tools to prepare the C sources and the first working TinyCC. |
 | [TinyCC](tinycc.md#compare-the-right-files) | Successive builds of TinyCC itself. At `tcc-boot1` we can match a compiler built by another route. |
+
+Could the boot sector itself run Forth? [It can](tinycc.md#what-starts-the-machine).
+That changes the first two rows. We get the same 854-byte seed.
 
 We'll start in the middle, with Linux running the seed. The last
 chapter puts the pieces together in one boot. If you can read a

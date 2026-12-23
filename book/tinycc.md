@@ -216,8 +216,8 @@ source and it can build the next compiler.
 
 ## What starts the machine?
 
-In the exercises Linux ran the seed. For the boot, start at the top
-of [our map](start.md#the-whole-bootstrap-on-one-page). The host
+In the exercises Linux ran the seed. For the default boot, start at
+the top of [our map](start.md#the-whole-bootstrap-on-one-page). The host
 assembles one executable for the disk, the 512-byte boot sector
 of **builder-hex0**.
 
@@ -239,6 +239,48 @@ file containing both the library and its first job.
 That job loads the C compiler and builds the command runner
 `kaem` from C. It writes `/x86/bin/kaem`, the program the shell
 can now run on the third line.
+
+<details>
+<summary>Can the boot sector itself run Forth?</summary>
+
+Yes. Replace the first two rows of the map with one. The BIOS loads
+a 512-byte Forth. That Forth reads text from disk and assembles both
+the kernel and the 854-byte seed in memory. The kernel already has
+a file called `/seed-forth` when it starts reading commands.
+
+**Which command disappears?** Cross out the line beginning with
+`hex0`. Keep the other two. The two boots must produce identical
+copies of `/seed-forth`, all 854 bytes.
+
+How can the sector encode a jump to a label it hasn't read yet?
+As with the call to `main`, we measure from the end of the
+instruction. This time we read the source twice. On the first
+pass we record the address of each label. On the second we use
+those addresses to fill in the distances.
+
+The sector has 16-bit cells and reads hexadecimal numbers. The
+seed has 64-bit cells and reads decimal numbers. Give both the
+definition `: twice dup + ;`. Which one gets 42 from `21 twice`?
+
+In the sector, `21` means 33, so doubling it gives 66. The seed
+gets 42. We can watch it do that on a smaller disk. The kernel
+runs just one command, `/seed-forth /answer.fth`, and echoes the
+program name and argument on separate lines.
+
+Try it from `forth-bootstrap/` with Python 3, GNU binutils for x86
+and `qemu-system-x86_64`. Allow 4 GiB for the guest.
+
+```sh
+python3 boot/build.py --run
+```
+
+Look for `/seed-forth`, `/answer.fth` and `42` on successive lines.
+Find `21 twice` in `boot/answer.fth`. Now open `boot/twice.fth`,
+which runs in the sector alone. Why does it say `15 twice`?
+The two files double the same number. Hexadecimal `15` is decimal
+21. See `boot/README.md` to try the two-sector disk.
+
+</details>
 
 <details>
 <summary>How one file gives the seed its first C job</summary>
@@ -342,10 +384,11 @@ the reference for each check?
   live-bootstrap's `tcc-0.9.26.x86.checksums`. Of the 32 files the
   host reads back from the boot, only these eight are checked
   against those published digests.
-- The guest also sends back `/seed-forth`. The host compares it
-  with the [seed we assembled at the start](start.md#try-the-first-file).
-  That checks whether two different hex0 assemblers turned the
-  same text into the same 854 bytes.
+- The guest also sends back `/seed-forth`. The host checks its
+  digest against the [same pin we used at the start](start.md#try-the-first-file).
+  In the default boot two hex0 assemblers read the same text.
+  In the direct Forth boot the sector assembles the seed from
+  Forth source. All three results must match the same digest.
 
 Suppose `tcc-boot1` already has the digest of the final `tcc`,
 and the final `tcc` still matches. Does the check pass?
@@ -402,6 +445,14 @@ host. The second runs the guest in software. Either way, look for
 `one-boot-check: OK, 32 files`. Adding `--probe` checks prerequisites
 without doing the build.
 
+**To start in Forth**, use the same checkout with GNU binutils for
+x86. This run needs only the three archives in `tinycc/SOURCES`
+and QEMU system emulation. It checks the same 32 files.
+
+```sh
+QEMU_ACCEL=tcg tests/tinycc/one-boot-check.sh --forth
+```
+
 </details>
 
 We use live-bootstrap's published digests without rerunning MesCC.
@@ -411,7 +462,7 @@ a defect.
 
 ## Rebuild the path from memory
 
-Start with the 512-byte boot sector. Draw the steps that lead to
+Start with the default 512-byte boot sector. Draw the steps that lead to
 `tcc-boot1`. At each arrow, name the program that runs and what it
 writes. Which step first compiles C? When does TinyCC take over?
 

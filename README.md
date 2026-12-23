@@ -42,6 +42,8 @@ git -C forth-bootstrap/vendor/stage0-posix submodule update --init bootstrap-see
 file. The compiler exercises use the same seed, then run the i386
 executables it writes. The last chapter gives separate instructions
 and prerequisites for the host replay and the full builder-hex0 boot.
+It also shows how to [start in a 512-byte Forth](book/tinycc.md#what-starts-the-machine)
+and produce the same i386 seed without running hex0.
 
 ## Check the edition
 
