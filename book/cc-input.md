@@ -29,13 +29,14 @@ their newlines, so the lexer sees the number on line 3.
 
 ## Read just enough
 
-Count from zero in the original line. The `4` is at byte 24, the `2`
-at 25 and the semicolon at 26. The lexer has to see the semicolon
-to know the number is complete. It must leave that byte for the
-next token.
+The preprocessor writes its output to `cc-src-buf`. The lexer keeps
+the position of the next unread byte in `cc-src-pos`. Counting from
+zero in our original line, the `4` is at byte 24, the `2` at 25 and
+the semicolon at 26.
 
-`cc-peek-char` looks at a byte. `cc-next-char` takes it. Watch where
-the decimal loop uses each one.
+How can the lexer see where the digits end and still leave the
+semicolon for the next token? Both `cc-peek-char` and `cc-next-char`
+return the current byte. Only `cc-next-char` advances `cc-src-pos`.
 
 ```forth excerpt=cc/050-cc-lex.fth lines=267-278
 : cc-lex-number-dec
@@ -118,19 +119,23 @@ token already in the cells.
   true cc-tok-pending ! ;
 ```
 
-Once the lexer takes the semicolon, the byte position is 27.
-Giving the token back and taking it again both leave the position
-at 27. Only the flag changes.
+When the lexer reads the semicolon, `cc-src-pos` advances to 27.
+The expression parser puts the token back. The code for `return`
+then calls `cc-expect-punct-c`, which takes the pending token and
+checks that its kind is `tk-punct` and its code is 59. The position
+stays at 27 throughout both steps.
 
 ## Where do the letters go?
 
 Change `42` to `42LL`. The decimal loop stops at the first `L`,
 at byte 26. Why doesn't the parser get `LL` as a separate token?
 
-The word that called the loop, `cc-lex-number`, reads the suffix
-before it finishes the token. It saves the start address in
-`tok-str-addr` and the full length in `tok-str-len`. These identify
-a slice of `cc-src-buf`, which stays in place throughout the parse.
+Before calling the decimal loop, `cc-lex-number` saves the address
+of the `4`. When the loop returns, `cc-lex-number` reads the suffix
+`LL`. The semicolon is at byte 28, so the full spelling takes
+28 − 24 = 4 bytes. The lexer stores the start address in
+`tok-str-addr` and the length in `tok-str-len`. The parser can
+then read the spelling directly from `cc-src-buf`.
 
 | Spelling from byte 24 | `tok-num` | `tok-str-len` | Next unread byte |
 |---|---:|---:|---|

@@ -1,8 +1,9 @@
 # From main to the shell
 
-The kernel starts our program in a short **entry routine**.
-The compiler wrote this routine to call `main` and pass its result
-to the kernel. To follow the call, we need to locate both pieces.
+Where does the [`ret` at `0xd7`](cc-statements.md#why-the-sign-extension-runs-twice)
+take us? Back to a short **entry routine** that the compiler wrote
+for us. The kernel starts the program there. That routine calls
+`main`, then asks the kernel to end the process with the result.
 
 ## Find the first instruction
 
@@ -14,16 +15,22 @@ has two addresses, each in a different process.
 | Forth is building the file | `cc-out-buf + p` |
 | Linux has loaded the file | `0x08048000 + p` |
 
-The ELF header takes 52 bytes and the program header another 32.
-The entry routine starts at offset 84 (`0x54`), so the entry address
-is `0x08048054`.
+How does Linux know where to start? At file offset 24, the ELF
+header holds the four bytes `54 80 04 08`. Read them least
+significant byte first to get the entry address, `0x08048054`.
+Subtract the load address, `0x08048000`, and you get file offset
+`0x54`, or 84. That's the first byte after the 52-byte ELF header
+and the 32-byte program header.
 
 ## Finish a call after writing it
 
 `cc-native-program` writes the entry routine first, then a system
-call helper, then the functions in the C source. When it writes
-the call to `main`, it has yet to read the definition. It saves
-a **fixup**, the location of a field to fill in later.
+call helper, then the functions in the C source. How can it write
+a call to `main` before it knows where `main` starts?
+
+It writes `e8 00 00 00 00` and saves the offset of the first zero
+in `cc-call-main-patch`. Those four zeros reserve room for the
+distance to `main`. Filling in that distance later is a **fixup**.
 
 | File offset | What goes there |
 |---|---|
@@ -32,15 +39,24 @@ a **fixup**, the location of a field to fill in later.
 | `0x95` | First byte after the call |
 | `0xc0` | First instruction of `main` |
 
-The processor adds the distance to the address **after** the call.
-The common base cancels when we subtract, so `cc-patch-call-main` can
-use `0xc0 − 0x95 = 0x2b`. The complete call is `e8 2b 00 00 00`.
+When the compiler reaches the definition of `main`, the next byte
+it writes will run at `0x080480c0`. It saves that address in
+`cc-main-vaddr`. Once the compiler has read the whole file,
+`cc-patch-call-main` can fill in the distance.
 
-At `0xc0`, the **prologue** saves the caller's frame pointer and sets
-up the stack space for this call. The compiler fills in the space for
-local variables once it has read the body. Here that amount is zero.
-The prologue still takes twelve bytes. Add twelve to `0xc0` and we
-arrive at `0xcc`, the [load of 42](cc-output.md#carry-a-value-in-two-registers).
+The processor measures from the instruction **after the call**.
+Count four bytes from `0x91` to reach `0x95`. Subtracting
+`0x08048095` from `0x080480c0` cancels the common load address,
+so we can use offsets alone. The distance is `0xc0 − 0x95 = 0x2b`.
+The complete call is `e8 2b 00 00 00`.
+
+At `0xc0`, the **prologue** saves the caller's frame pointer and
+sets up a new one. Its last instruction subtracts the space needed
+for local variables from the stack pointer. The compiler fills in
+that count once it has read the body. Our `main` has no locals, so
+the instruction subtracts zero. The prologue still takes twelve
+bytes. Add twelve to `0xc0` and we arrive at `0xcc`, the
+[load of 42](cc-output.md#carry-a-value-in-two-registers).
 
 <details>
 <summary>Account for the bytes after the return</summary>
@@ -71,14 +87,20 @@ compare each step with the bytes on disk.
 | `0xcc` | The body puts 42 in `edx:eax`. The `ret` at `0xd7` takes the saved address off the stack. |
 | `0x95` | The caller copies `eax` into `ebx`, puts 1 in `eax` and executes `int 0x80`. |
 
-The call to `main` saved a four-byte address, so a plain `ret`
-suffices. A [Forth word](seed.md#a-return-address-has-a-high-half-too)
+Between `0x83` and `0x90`, the entry routine pushes a pointer to
+the argument list and the argument count. Our `main(void)` ignores both.
+
+The processor uses `0x08048095` twice. It adds `0x2b` to find
+`main` and saves the same four-byte address on the stack for `ret`.
+A [Forth word](seed.md#a-return-address-has-a-high-half-too)
 gets an eight-byte return cell and uses `ret 4` to discard its high half.
 
-The last row answers the [opening question](start.md). The Forth
-word `syscall6` needed six arguments. Here the caller goes straight
-to the kernel. It sets just the registers the exit call needs,
-`ebx` for the status and `eax` for the call number. The shell sees 42.
+The last row answers the [opening question](start.md). In Forth
+we gave `syscall6` the sum 42, five zeros and the call number 1.
+Here `eax` already holds 42 when `main` returns. The entry routine
+copies it to `ebx` **before** it reuses `eax` for the call number.
+At `int 0x80` both programs have 1 in `eax` and 42 in `ebx`.
+Those are the only two registers Linux needs for this call.
 
 ## One byte the shell cannot see
 
@@ -103,9 +125,14 @@ int main(void) { return 298; }
 ```
 
 The next integer with the same low byte is 42 + 256, or 298.
-Both fit the short load, so the file stays at 226 bytes. The
-new load is `b8 2a 01 00 00 99`. Count from `0xcc` and you'll find
-the only change at `0xce`, where `00` became `01`.
+Both fit the short load, so the file stays at 226 bytes. Compare
+`b8 2a 00 00 00 99` with `b8 2a 01 00 00 99`. Starting at `0xcc`,
+count past `b8` and `2a` to find the one change at `0xce`.
+
+Follow the changed byte through the exit call. This time `main`
+leaves `0x0000012a` in `eax`. The entry routine copies all 32 bits
+to `ebx`, so Linux receives 298. Only the low byte, `2a`, reaches
+the shell. Both runs report 42.
 
 </details>
 
@@ -142,7 +169,9 @@ columns give the old and new byte values in octal.
 </details>
 
 A compiler that wrote the first file twice would pass an exit
-status test. The book's check compares all 226 bytes.
+status test. The book's check takes a copy of the first file,
+sets the byte at offset `0xce` to `01` and compares all 226 bytes with the
+second file. That catches both a missing change and an extra one.
 
 So far we've changed the number that `main` returns. What happens
 to the call at `0x90` if we [move the whole function](tinycc.md)?

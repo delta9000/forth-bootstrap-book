@@ -2,13 +2,13 @@
 
 [Start reading](book/start.md) · [Map of the bootstrap](book/start.md#the-whole-bootstrap-on-one-page) ·
 [Follow 42 through the compiler](book/load.md#follow-42-from-text-to-exit-status) ·
-[Compare the two builds](book/tinycc.md) · [Contents](book/SUMMARY.md)
+[Compare the two builds](book/tinycc.md#compare-the-right-files) · [Contents](book/SUMMARY.md)
 
 How can you build a C compiler when you have none? Start with the
-eleven Forth words that fit in a boot sector. One dictionary grows
-from those words through a kernel assembler to a C compiler that
-builds TinyCC. Follow [one word through both jobs](book/tinycc.md#one-word-on-both-sides-of-the-kernel)
-and find out where the build first matches live-bootstrap's published bytes.
+eleven Forth words that fit in a boot sector. One of them, `+`, can
+already add 21 to itself. We'll [find that same addition](book/tinycc.md#one-word-on-both-sides-of-the-kernel)
+inside the assembler that builds a kernel and the compiler that
+builds TinyCC. Then we'll use TinyCC to compile `twice(21)` in C.
 
 If you can read a short C function, you can follow the main text with
 the full listings closed. Try each prediction before opening its answer.
@@ -26,11 +26,12 @@ commit recorded by the submodule. The
 [previous edition](https://github.com/delta9000/forth-bootstrap-book/tree/cf362a1fb49f7d119d10e33abe91a1469d00ff18)
 keeps its own x86-64 sources, labs and route through GCC to Linux.
 
-## Run the first example
+## Get the files for the first example
 
 Start in this repository on Linux x86-64 with Bash, Git and coreutils.
-The host assembler is an AMD64 program. Its output requires i386
-execution. These are the only nested checkouts the book tests need.
+The host assembler runs on x86-64. Its output runs on 32-bit x86
+(i386), either directly or through `qemu-i386`. These are the only
+nested checkouts the book tests need.
 
 ```sh
 git submodule update --init forth-bootstrap
@@ -38,11 +39,12 @@ git -C forth-bootstrap submodule update --init vendor/stage0-posix
 git -C forth-bootstrap/vendor/stage0-posix submodule update --init bootstrap-seeds
 ```
 
-[Two ways to get 42](book/start.md) uses the 854-byte i386 Forth
-from the default boot so you can run the exercises on Linux. The
-[direct boot](book/tinycc.md#what-starts-the-machine) loads the same
-library into the dictionary the BIOS sector started. The last chapter
-shows how to run both boots and compare their results.
+Open [Two ways to get 42](book/start.md#try-the-first-file) to run
+the first program with the 854-byte Linux seed. The [direct boot](book/tinycc.md#what-starts-the-machine)
+uses the same library and compiler without loading that seed.
+The last chapter shows how to boot from Forth or from builder-hex0.
+Both use the Forth compiler to build TinyCC. We compare the results
+with live-bootstrap's published digests.
 
 ## Check the edition
 
@@ -56,9 +58,10 @@ Run from the book root.
 
 By default the checkout must match the indexed submodule commit, with
 no changes to tracked files. The static check runs regression tests,
-reconstructs source, checks local links and validates example declarations. The full check also
-assembles the seed, verifies its SHA-256 pin, compares the handwritten
-machine code with GNU as, and runs every marked example. If the kernel
+reconstructs source, checks local links and validates example
+declarations. The full check also assembles the seed, verifies its
+SHA-256 pin, checks instruction comments against machine code in the
+seed, library and compiler, and runs every marked example. If the kernel
 lacks IA32 support, use `I386_RUNNER=qemu-i386 ./check.sh` with QEMU
 user mode. This can take several minutes. Neither check builds TinyCC,
 replays live-bootstrap or boots a kernel.

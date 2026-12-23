@@ -12,10 +12,12 @@ int main(void) { return 42; }
 ## Try it
 
 Start in `forth-bootstrap/` with the [seed built](start.md#try-the-first-file).
-Use a fresh directory so a failed build can't leave you running an
-old file. Keep `work` set for the comparison at the end of this part.
-If you use `qemu-i386`, put it before both `./seed-forth` and the
-command that runs `"$work/answer"`.
+Run the whole block in Bash. It creates a fresh directory so a
+failed build can't leave you running an old file. Keep this shell
+open so `$work` still points to that directory for the
+[comparison](cc-program.md#one-byte-the-shell-cannot-see).
+If you need `qemu-i386`, put it at the start of the `./seed-forth`
+line and the `"$work/answer" || status=$?` line.
 
 ```sh
 work=$(mktemp -d)
@@ -33,14 +35,18 @@ printf '%s\n' 'int main(void) { return 42; }' > "$work/answer.c"
 Expect `226` and `exit 42`. The compiler runs silently, so under QEMU
 you may wait a minute for the first line.
 
-**Two programs ran.** In the first, the seed compiled the Forth
-definitions of the C compiler into its dictionary. Then it ran
-those words on `answer.c` and wrote `answer`, a 226-byte ELF file
-that Linux can load.
+**Has `main` run when `wc -c` prints 226?** No. The seed compiled
+the Forth words of the C compiler into its dictionary, ran them on
+`answer.c` and wrote `answer`, an ELF file that Linux can load.
+When the seed exited with status zero, its dictionary and 8 MiB
+[arena](arena.md#reserving-space-for-the-compiler) disappeared.
+`wc -c` counts the bytes in the file the seed left behind.
 
-When that process exited with status zero, its dictionary and
-8 MiB [arena](arena.md#reserving-space-for-the-compiler) disappeared.
-The shell ran `answer` in a new process. That program exited with 42.
+The shell then runs `"$work/answer"` in a new process that calls
+`main`. Why add `|| status=$?` here? With `set -e`, a nonzero
+status from the compiler stops the block. We expect a nonzero
+status from `answer`, so we catch it with `||` and save it in
+`status`. That's where `printf` gets 42.
 
 If you see `cc: line`, the compiler stopped first. Its line number
 counts through the preprocessed input, including inserted files.
@@ -49,8 +55,9 @@ invalid programs too. `cc/README.md` documents the limits.
 
 ## Follow 42 from text to exit status
 
-Compare the source and the executable. The offsets after `-j` count
-bytes from zero in decimal.
+Use `od` to read a few bytes from each file. The number after `-j`
+tells it how many bytes to skip and the number after `-N` tells it
+how many to show. Both counts are decimal. The bytes appear in hex.
 
 ```sh
 od -An -tx1 -j24  -N3  "$work/answer.c"
@@ -62,10 +69,13 @@ od -An -tx1 -j204 -N12 "$work/answer"
 b8 2a 00 00 00 99 99 8d 65 08 5d c3
 ```
 
-The digits `4` and `2` have character codes `34 32` in hex. The
-semicolon is `3b`. In the executable the value 42 appears as `2a`,
-one byte into the second line. That line starts at offset 204, or
-`0xcc` in hex. We'll account for all twelve bytes.
+In `answer.c`, offsets 24 and 25 hold the characters `4` and `2`
+(`34 32` in hex). Offset 26 holds the semicolon (`3b`).
+
+In `answer`, offset 204 (`0xcc`) holds `b8`, the start of a load
+instruction. Its next four bytes, at offsets 205 through 208, hold
+the value 42 as `2a 00 00 00`, least significant byte first.
+We'll account for all twelve bytes on that line.
 
 | Step | What happens to 42 |
 |---|---|

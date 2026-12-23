@@ -3,31 +3,47 @@
 How do you build a C compiler on a machine that has none?
 
 Start with a **seed**, a program small enough to write by hand.
-Our 512-byte boot sector knows eleven Forth operations, called
-**words**. One of them is `+`, so the sector can already run
-`21 21 +` and get 42. How do we get that answer back to a shell?
+Our boot sector fits eleven Forth operations, called **words**,
+into 512 bytes. One of them is `+`. In Forth we give the numbers
+first, so `21 21 +` adds 21 to itself.
 
-We need a **kernel**, the part of the operating system that runs
-programs and handles system calls. For the exercises we'll use
-Linux and an 854-byte Forth seed that already knows `syscall6`.
-Here that word asks Linux to end the program.
+How can we see the answer? On Linux we can ask the **kernel**,
+the part of the operating system that runs programs, to give
+the sum back to the shell. That request is a **system call**.
+For the exercises we'll use a separate 854-byte Forth seed that
+already knows how to make one.
 
 ```forth example=seed status=42
 21 21 + 0 0 0 0 0 1 syscall6
 ```
 
+## Read the stack
+
+Forth keeps values on a stack. Each word takes its inputs from the
+top, which we write on the right.
+
+| After reading | Stack | What happened |
+|---|---|---|
+| `21 21` | `21 21` | Each number pushed one value. |
+| `+` | `42` | Addition replaced the two values with their sum. |
+| `0 0 0 0 0 1` | `42 0 0 0 0 0 1` | We supplied five unused arguments and a call number. |
+| `syscall6` | Process exits | Linux i386 system call 1 used the first argument as the exit status. |
+
+Count the six arguments from left to right. The `42` is argument 1.
+The zeros fill slots 2 through 6. The `1` on top selects the exit
+call. `syscall6` takes all seven values even though exit uses only
+the first argument.
+
 The sum becomes the program's **exit status**, the number the
-shell gets back. We'll teach Forth enough words to compile C.
-Give it this one line and it will produce an executable that
-also exits with status 42.
+shell gets back. Now look at the same result in C.
 
 ```c
 int main(void) { return 42; }
 ```
 
-Where did the five zeros and the system call go? We'll find the
-instructions that do their job, then use the compiler to build
-another compiler, TinyCC.
+Where did the system call go? We'll teach Forth to compile that
+line, find the instructions that return 42 to Linux, then use
+our compiler to build another compiler, TinyCC.
 
 ## The whole bootstrap on one page
 
@@ -38,26 +54,25 @@ down the table, ask **what can we run now?**
 | What runs | What it gives us |
 |---|---|
 | [Boot sector](tinycc.md#what-starts-the-machine) | The first 512 bytes read Forth text and compile new words into machine code. |
-| [Forth definitions](compiler-loop.md) | The remaining words the library needs. We can define `syscall6` now and use it once the kernel runs. |
+| [Forth definitions](tinycc.md#extending-the-sector) | The remaining words the library needs. We can define `syscall6` now and use it once the kernel runs. |
 | [Forth library](library.md) | Words for branches and arrays. Input still comes from memory until the kernel can open files. |
 | [Assembler written in Forth](tinycc.md#one-word-on-both-sides-of-the-kernel) | A kernel that can run programs and call back into Forth. |
 | [C compiler written in Forth](load.md) | A command runner, the tools to prepare the C sources and the first working TinyCC. |
-| [TinyCC](tinycc.md#compare-the-right-files) | Successive builds of TinyCC itself. At `tcc-boot1` we can match a compiler built by another route. |
+| [TinyCC](tinycc.md#compare-the-right-files) | Successive builds of TinyCC itself. At `tcc-boot1` we match live-bootstrap's build, which starts with a different C compiler, MesCC. |
 
-The **dictionary** pairs each word's name with its code. On the
-direct boot it stays in memory. One word we'll follow, `cell[]`,
-helps assemble the kernel. After the kernel starts, the C compiler
-calls that same word to find the next slot in a table.
+A Forth **dictionary** pairs each word's name with its code.
+On the direct boot the library stays in that dictionary while
+the kernel starts. Later we'll [follow a single word](tinycc.md#one-word-on-both-sides-of-the-kernel)
+from the assembler into the C compiler.
 
-The 854-byte seed we run on Linux is a separate program for
-32-bit x86 (i386). It supplies all 21 words the library needs.
-The direct boot starts with eleven and reads definitions for
-the rest from disk. It never loads the 854-byte program.
+Our Linux seed runs on 32-bit x86 (i386). It supplies all 21
+words the library needs. The direct boot starts with eleven and
+reads definitions for the rest from disk. It never loads the
+854-byte program.
 
 Both versions of Forth use 64-bit values and the same rules for
-calling words. That lets us use the same library and C compiler
-source in both. On Linux we can change a word and try it again
-without rebooting.
+calling words. We can try the same library and compiler on Linux
+without rebooting after each change.
 
 If you can read a short C function, you can follow along. We'll
 learn Forth and i386 as we go. You can leave the full source
@@ -122,24 +137,8 @@ printf 'exit %s\n' "$status"
 Expect `exit 42`. The shell prints that line. The seed itself
 writes nothing.
 
-## Read the stack
-
-Forth keeps values on a stack. Each word takes its inputs from the
-top, which we write on the right.
-
-| After reading | Stack | What happened |
-|---|---|---|
-| `21 21` | `21 21` | Each number pushed one value. |
-| `+` | `42` | Addition replaced the two values with their sum. |
-| `0 0 0 0 0 1` | `42 0 0 0 0 0 1` | We supplied five unused arguments and a call number. |
-| `syscall6` | Process exits | Linux i386 system call 1 used the first argument as the exit status. |
-
-Count the six arguments from left to right. The `42` is argument 1.
-The zeros fill slots 2 through 6. The `1` on top selects the exit
-call. `syscall6` takes all seven values even though exit uses only
-the first argument.
-
-Change one `21` to `22`. Predict the status before you run it.
+In the first `printf` command, change one `21` to `22`. Predict
+the exit status, then rerun the block with that change.
 
 <details>
 <summary>Check the sum</summary>
@@ -149,8 +148,8 @@ The first argument becomes 43. The shell prints `exit 43`.
 </details>
 
 The shell sees only the low eight bits of a normal exit status.
-A result of 256 looks like zero. We'll need a stronger test when
-we compare compilers.
+That makes 256 look like zero. Even 298 looks like 42. Later
+we'll [find the byte that gives the difference away](cc-program.md).
 
 ## What has to stay true?
 

@@ -1,15 +1,15 @@
 # Finishing the return
 
-`cc-parse-expr` has returned to `cc-parse-return` with six bytes
-written and a semicolon pending. Find that call below. The very
-next line writes the second `99`.
+The six bytes that load 42 end in `99`. The next byte is also
+`99`. To find out where the two instructions come from, follow
+`cc-parse-return` through `return 42;`.
 
 ## Who consumes the semicolon?
 
-A function returning `void` can use a bare `return;`, so the
-parser inspects the next token before asking for an expression.
-In Forth, `[char] ;` supplies the character code 59. The final `;`
-ends the Forth definition.
+`cc-parse-stmt` has already read `return`. A function returning
+`void` can use a bare `return;`, so `cc-parse-return` checks what
+comes next. Each `[char] ;` below supplies the character code 59
+for a C semicolon. The final `;` ends the Forth definition.
 
 ```forth excerpt=cc/110-cc-decl.fth lines=355-368
 : cc-parse-return
@@ -28,12 +28,12 @@ ends the Forth definition.
   then, ;
 ```
 
-The test asks whether the token is punctuation with code 59.
-For a bare return, that test takes the semicolon. In `return 42;`
-it finds the number, so the `else,` arm gives it back and calls
-`cc-parse-expr`.
+For a bare `return;`, `cc-next-token-keep` consumes the semicolon
+and the statement needs no more tokens. In our program it reads
+`42`, so the `else,` branch gives that token back to `cc-parse-expr`.
 
-Follow `int main(void) { return 42; }` one action at a time.
+Each row shows the state after one action on
+`int main(void) { return 42; }`.
 **Input** gives the decimal offset of the next byte to read.
 **Output** gives the hex offset of the next byte to write.
 Both count from zero. Which two actions change only the pending
@@ -52,21 +52,36 @@ token?
 
 </div>
 
-Giving `42` back and taking the saved `;` leave both positions
-alone. In between, the expression parser reads the semicolon
-while looking for another operator. The return parser leaves
-it pending while it writes the next six bytes.
+Giving `42` back sets the pending flag. Taking the saved `;`
+clears it. Both positions stay put in each case.
+
+Look at the two rows with `;` pending. The expression parser
+read the semicolon while looking for an operator. That moved
+the input position to 27. The return parser writes six more
+bytes, then calls `cc-expect-punct-c` to take the saved token.
+If the lexer started afresh at byte 27, it would skip a space
+and find `}`. The test for a semicolon would fail.
 
 ## Why the sign extension runs twice
 
-The load of 42 supplied the first `99`. Now `cc-native-return-type @`
-fetches the type declared for `main`. For a signed four-byte `int`,
-`cc-emit-convert-edx:eax` writes `99` even when the expression
-already has that type.
+The first `99`, at `0xd1`, comes from the
+[short load](cc-output.md#when-does-the-short-load-work).
+The value 42 fits in 32 signed bits, so the compiler
+can load `eax` and use `cdq` to fill in `edx`.
 
-There's no enclosing `switch` to unwind, so the **epilogue** comes
-next. It uses a fixed reference point on the stack, the frame
-pointer, to restore the caller's stack before returning.
+For the second `99`, at `0xd2`, find the line after `cc-parse-expr`.
+`cc-native-return-type @` fetches the type declared for `main`.
+That's a four-byte `int`, so `cc-emit-convert-edx:eax` asks
+`cc-emit-extend-eax` to extend the low four bytes. The type is
+signed, so the word writes `cdq` again. It does this even when
+the expression already has the declared type.
+
+What will the second `cdq` change? Both instructions copy the same
+sign bit into every bit of `edx`, so the pair stays `00000000:0000002a`.
+
+There's no enclosing `switch`, so `cc-emit-switch-unwind` writes
+nothing. The last five bytes form the **epilogue**, the instructions
+that restore the caller's stack and return.
 
 | Offset | Bytes | What the processor will do |
 |---|---|---|
@@ -76,10 +91,14 @@ pointer, to restore the caller's stack before returning.
 | `0xd6` | `5d` | Recover the caller's frame pointer. |
 | `0xd7` | `c3` | Return to the caller. |
 
-The `c3` at `0xd7` will return from `main`. Forth is still running.
-`cc-expect-punct-c` takes the pending semicolon. If it
-ignored the saved token and read from byte 27, it would skip a
-space, find `}` and report a missing semicolon.
+When `main` runs, its frame pointer `ebp` marks a fixed point
+on the stack. The caller's saved frame pointer sits eight bytes
+above that point. At `0xd3` the processor sets the stack pointer
+`esp` to `ebp + 8`. Popping the saved value into `ebp` advances
+`esp` by four bytes. Now it points to the return address, twelve
+bytes above the base of this frame. The `ret` instruction (`c3`)
+takes that address off the stack and resumes the caller with 42
+still in `eax`.
 
 <details>
 <summary>Check a jump between two returns</summary>
@@ -441,22 +460,22 @@ variable cc-cast-desc                              \ struct TAG's descriptor, or
 \ ===========================================================================
 \ Switch-scrutinee unwind
 \ ===========================================================================
-\ cc-parse-switch (112-cc-stmt.fth) parks the outer edi:esi with
-\ `push edi:esi` and restores it with `pop edi:esi` at the switch's end
-\ label.  Any statement that jumps out of the switch body without passing
-\ the end label — return, continue, goto — must first emit compensating
-\ pops, or each traversal leaks 8 bytes of stack per open switch (and
-\ return hands the caller its own switch's scrutinee overwritten).
+\ cc-parse-switch (112-cc-stmt.fth) saves edi:esi on the stack before
+\ putting the switch expression's value in that pair. The end label
+\ restores the saved pair. A jump that bypasses the end label has to
+\ account for the saved eight bytes. A break targeting the end label
+\ gets the normal restore.
 \
-\ cc-switch-depth counts the switches lexically open at the current parse
-\ point; cc-loop-switch-depth snapshots it at the innermost enclosing loop.
-\   return:    pop cc-switch-depth times (every open switch in the function),
-\   continue:  pop (cc-switch-depth - cc-loop-switch-depth) times (the
-\              switches between the statement and the loop it continues),
-\   goto:      pop cc-switch-depth times — correct for labels outside any
-\              switch; goto to a label INSIDE a switch is unsupported.
-\ break needs nothing: it targets the innermost loop or switch end label,
-\ so it never jumps across a scrutinee push.
+\ cc-switch-depth counts the switches open at this point in the source.
+\ cc-loop-switch-depth records the depth at the innermost loop.
+\
+\ A return pops one saved edi:esi pair for each open switch.
+\ A continue restores only the pairs saved since the loop began.
+\ A goto uses cc-native-goto-adjust in 112. Compare the switch depth
+\ at the jump with the depth at the label. Pop one pair for each level
+\ up, push one for each level down, and do nothing at equal depths.
+\ For example, a jump from depth 3 to depth 1 needs two pops.
+\ Forward jumps get this adjustment at the end of the function.
 variable cc-switch-depth
 variable cc-loop-switch-depth
 
@@ -470,12 +489,12 @@ variable cc-loop-switch-depth
   repeat,
   drop ;
 
-\ cc-parse-return ( -- )  "return" already consumed; parse [expr] ';'.
-\ Bare `return;` (no expression) is legal C — emit edx:eax := 0 + epilogue.
-\ Peek the next token: if it's ';' the peek already consumed it, so do NOT
-\ call cc-expect-punct-c again.  Otherwise putback and parse the expression.
-\ Either way, unwind any open switch scrutinees so edi:esi is restored before
-\ the epilogue's ret.
+\ cc-parse-return ( -- )  The parser has consumed the return keyword.
+\ A bare return consumes the semicolon and emits code to zero edx:eax.
+\ Otherwise put the token back, parse the expression and emit the
+\ conversion to the declared return type. Both paths restore all saved
+\ switch registers before the epilogue. Only the expression path still
+\ needs to consume the semicolon.
 : cc-parse-return
   cc-next-token-keep
   tok-kind @ tk-punct = tok-num @ [char] ; = and if,
@@ -1050,9 +1069,9 @@ variable cc-switch-type           \ promoted controlling type
   cc-last-expr-type @ cc-unary-type cc-switch-type !
   [char] ) cc-expect-punct-c
 
-  \ Save the outer edi:esi, then move the scrutinee into it.  Mark the switch open so
-  \ return/continue/goto inside the body emit a balancing pop (see
-  \ cc-emit-switch-unwind).
+  \ Save the outer edi:esi, then load the switch expression's value.
+  \ Count this level for return and continue (cc-emit-switch-unwind)
+  \ and for jumps between switch depths (cc-native-goto-adjust).
   cc-emit-push-edi:esi
   cc-emit-mov-edi:esi-edx:eax
   [lit] 1 cc-switch-depth +!
@@ -1161,11 +1180,11 @@ variable cc-switch-type           \ promoted controlling type
 \ Labels are function-local.  We use parallel arrays similar to cc-sym, sized
 \ for 64 labels.  The count resets on function entry.
 \
-\ Each label tracks:
-\   cc-label-name-addr [id] : pointer into cc-src-buf where name begins
-\   cc-label-name-len  [id] : length
-\   cc-label-vaddr     [id] : 0 if undefined, else absolute vaddr of the label
-\   cc-label-fixup     [id] : head-pointer of forward-jmp fixup list (0 = none)
+\ Five arrays share the same label id. The first two give the name's
+\ address in cc-src-buf and its length. The third gives the label's
+\ virtual address, or zero until the definition. The fourth holds the
+\ head of the list of forward jumps, or zero for an empty list. The
+\ last records the switch depth at the definition.
 
 [lit] 64 constant cc-label-cap
 create cc-label-name-addr cc-label-cap [lit] 8 * allot
@@ -1194,8 +1213,8 @@ variable cc-label-count
   r@ cc-label-name-len  cell[] !                  \ store len
   r@ cc-label-name-addr cell[] !                  \ store addr
   [lit] 0 r@ cc-label-set-vaddr                   \ vaddr := 0
-  [lit] 0 r@ cc-label-fixups !
-  [lit] 0 r@ cc-label-switch-depth cell[] !                    \ fixup-list := 0
+  [lit] 0 r@ cc-label-fixups !                    \ empty list
+  [lit] 0 r@ cc-label-switch-depth cell[] !        \ initial depth
   [lit] 1 cc-label-count +!
   r> ;
 
@@ -1212,7 +1231,7 @@ variable cc-label-count
   then, ;
 
 \ cc-define-label ( name-addr name-len -- )
-\ Bind the label to the current cc-out-pos and resolve any forward refs.
+\ Record the label's current virtual address and switch depth.
 \ Dies with code 172 on a duplicate definition.
 : cc-define-label                                 ( a u -- )
   cc-label-find-or-create                         ( id )
@@ -1227,12 +1246,12 @@ variable cc-label-count
   \ Forward gotos use end-of-function switch-stack trampolines.
   r> drop ;
 
-\ cc-parse-goto-stmt ( -- )  "goto" already consumed.  Grammar:  goto IDENT ;
-\
-\ If the target label is already defined, emit an absolute backward jmp.
-\ Otherwise emit a forward-jmp placeholder and prepend its rel32-fixup-offset
-\ to the label's fixup list (resolved when the label is defined).
-\ Adjust saved switch registers to the destination's lexical depth.
+\ For a known label, adjust the saved pairs and emit E9 rel32.
+\ For a forward goto, save a 24-byte entry with the patch offset,
+\ source depth and link to the next entry. After the epilogue,
+\ cc-native-finish-gotos patches each jump to a short sequence that
+\ adjusts the stack and jumps to the label.
+\ See cc-parse-goto-stmt below for the two paths.
 : cc-native-goto-adjust ( source-depth target-depth -- )
   - dup 0< if,
     [lit] 0 swap -

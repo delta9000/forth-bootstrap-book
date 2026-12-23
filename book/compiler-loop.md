@@ -18,10 +18,15 @@ stack gives 42. The program exits with that status and prints nothing.
 
 The **outer loop** reads one token, acts on it and repeats.
 `state @` fetches the mode from `STATE`, the first cell on the
-shared page. The mode decides how the loop handles a word like `dup`.
+shared page. The mode decides how the loop handles ordinary words
+like `:` and `dup`.
 
 - **0, interpret.** Call the word now.
 - **1, compile.** Write a call for later.
+
+The seed starts in interpret mode, so the loop calls `:`. The
+colon calls `token` to read `twice`, writes the header and sets
+`STATE` to 1. The next token the loop reads is `dup`.
 
 The cell `HERE` points to the first free byte in the dictionary.
 Count how far it moves from its starting address, `0x0805A000`.
@@ -35,15 +40,14 @@ Count how far it moves from its starting address, `0x0805A000`.
 | `21` | interpret | none | 28 | `21` |
 | `twice` | interpret | none | 28 | `42` |
 
-Seven bits of the tag give a link a reach of 127 bytes. Even the
-first link, from `twice` back to `:`, has to cross a much larger gap
-between the new dictionary and the seed. Later definitions can
-grow longer than 127 bytes too. So `:` always writes the previous
-header's address in full. Trace the first row from the old `HERE`.
+Seven bits in the tag can point back at most 127 bytes. The header
+for `:` lies much farther back. For each new word, `:` writes the
+previous header's full address followed by a zero tag. Trace the
+first row from the old `HERE`.
 
 ```text
 offset      0 … 3       4     5     6 … 10     11
-contents    old LATEST  00    05    twice      first instruction
+contents    old LATEST  00    05    twice      space for code
                         ↑                      ↑
                      new LATEST             new HERE
 ```
@@ -51,14 +55,14 @@ contents    old LATEST  00    05    twice      first instruction
 The new `LATEST` points at the tag. The name is already visible
 inside its own definition.
 
-Why does `;` add only three bytes? Saving a call to it leaves us
-compiling when we reach `21`. We need `;` to run now.
+Why does `;` add only three bytes? If the loop compiled a call to
+`;`, it would still be compiling when it reached `21`.
 
-Its tag is `39 = 2 × 19 + 1`. Divide by two and you get 19 bytes
-back to `state`, with 1 left over. That low bit marks `;` as **immediate**,
-so the loop calls it even in compile mode. It writes `ret 4` and
-sets `STATE` to zero. The colon has that bit clear, so we can
-compile a call to `:` inside another word.
+The tag for `;` is `39 = 2 × 19 + 1`. The 19 counts bytes back
+to `state`. The extra 1 sets the low bit, marking `;` as **immediate**.
+The loop calls it even in compile mode. It writes the three bytes
+`C2 04 00` for `ret 4` and sets `STATE` to zero. Later, when
+`twice` runs, that `ret 4` takes us back to the loop with 42 on top.
 
 If the seed reaches the end of the file, it exits with status 0
 regardless of what's on the stack. Even `: twice dup +` ends
@@ -322,8 +326,12 @@ then reading `1` gives 21. A non-digit ends the run with an error.
 
 In interpret mode the number stays on the stack. In compile mode
 the seed restores the stack after writing a **literal**, code that
-pushes the number when the definition runs. Its 15 bytes call
-`dpush` and load both halves.
+pushes the number when the definition runs.
+
+A five-byte call to the helper `dpush` saves the old top. The helper
+returns with a plain `ret`, so the call needs no `push 0`. Two
+five-byte instructions load the low half of the number into `eax`
+and the high half into `edx`. That makes 15 bytes in all.
 
 <details>
 <summary>Source for decimal numbers and diagnostics</summary>

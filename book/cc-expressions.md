@@ -33,9 +33,10 @@ instruction into that word. The processor takes that return now.
 The value has left the Forth stack. **The output buffer now holds
 instructions to recreate 42.**
 
-The parser looks for an operator and finds `;`. Each level that
-looks at the semicolon gives it back. Follow those calls back up
-to `cc-parse-expr`.
+The parser looks for an operator and finds `;`. The lexer can
+safely reuse `tok-num` for 59, the character code for the semicolon.
+Each level that checks the semicolon gives it back as the calls
+return to `cc-parse-expr`.
 
 ```forth excerpt=cc/100-cc-expr.fth lines=1489-1491
 : cc-parse-expr
@@ -44,9 +45,12 @@ to `cc-parse-expr`.
 ```
 
 `cc-parse-comma` handles expressions separated by commas. Our list
-has one member. `cc-emit-materialize` makes sure the generated code
-will leave a value ready to use. For a literal the load already does
-that, so this step writes no bytes.
+has one member. If `p` points to an integer, `return *p;` needs
+`cc-emit-materialize` to write the instructions that fetch the
+integer at that address. Our load already puts one integer in
+two 32-bit registers. For 42, `edx` holds the high half (0) and
+`eax` holds the low half (42). With the value in `edx:eax`,
+`cc-emit-materialize` writes no further bytes.
 
 <details>
 <summary>Trace the calls in the source</summary>
@@ -89,10 +93,14 @@ the parser reads `2`? What must the parser remember about `84LL`?
 <details>
 <summary>Follow the subtraction on the stack</summary>
 
-`cc-parse-add` calls `cc-parse-mul` twice. The first call reads 50.
-The second reads all of `2 * 4`. Loading 2 would overwrite 50, so
-between the calls the Forth word `cc-emit-push-edx:eax` writes
-two bytes, `52 50` in hex, to the output buffer.
+`cc-parse-add` calls `cc-parse-mul` twice. The first call reads 50
+and gives the `-` back to `cc-parse-add`. The second call reads all
+of `2 * 4` because `*` belongs to the multiplication level. That's
+how the parser groups the expression as `50 - (2 * 4)`.
+
+Loading 2 would overwrite 50, so between the calls the Forth word
+`cc-emit-push-edx:eax` writes two bytes, `52 50` in hex, to the
+output buffer.
 
 When the C program runs, `52` pushes `edx` and `50` pushes `eax`.
 That second byte is an instruction. The value 50 is already in
@@ -107,6 +115,10 @@ Here are the temporary values in decimal, with the top at right.
 | Restore 2 and multiply by 4 | 50 | 8 |
 | Restore 50 and subtract 8 | empty | 42 |
 
+Where does the 8 go when the program restores 50? First the
+program copies 8 to a second pair of registers, `ebx:ecx`. Then it
+pops 50 into `edx:eax` and subtracts 8 from 50.
+
 The program exits with status 42. A compiler that reversed both
 pairs of operands would still get 8 for the product, then −42 for
 the difference.
@@ -116,10 +128,10 @@ the difference.
 <details>
 <summary>Check the division before trying to run it</summary>
 
-Parsing `2` leaves `int` in `cc-last-expr-type`. Before reading
-that operand, `cc-parse-mul` saved the type of `84LL` on **the
-Forth data stack**. Now `cc-expr-save-types` uses both types to
-choose `long long`.
+The `LL` suffix gives `84LL` the type `long long`. When it sees
+`/`, `cc-parse-mul` saves that type on **the Forth data stack**.
+Parsing `2` overwrites `cc-last-expr-type` with the code for `int`.
+Now `cc-expr-save-types` uses both types to choose `long long`.
 
 The division needs 64 bits. Converting the result to `int` for
 `main` would come too late. `cc-native-binop-emit` refuses the

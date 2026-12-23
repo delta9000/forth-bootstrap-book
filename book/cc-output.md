@@ -1,15 +1,19 @@
 # Six bytes to load 42
 
-Go back to the moment `tok-num @` put 42 on the Forth stack.
-How does `cc-emit-mov-edx:eax-int` turn that cell into instructions
-that will put 42 in `edx:eax` when the C program runs?
+`tok-num @` has just put 42 on the Forth stack. How does
+`cc-emit-mov-edx:eax-int` turn that cell into six bytes of
+machine code?
 
 ## Carry a value in two registers
 
-We could load each 32-bit register separately. For 42 there's a
-shorter way. Load `eax`, then copy its sign bit into every bit of
-`edx`. The i386 instruction that does this is `cdq`. It takes one byte,
-`99` in hex.
+An `int` occupies four bytes in memory. Why give 42 two registers?
+This compiler keeps integer expression results in a 64-bit pair so
+the same instructions can add two `int` values or two `long long`
+values. In `edx:eax`, `edx` holds the high 32 bits and `eax` the low 32.
+
+For 42 we can load `eax` and let the processor fill in `edx`.
+The i386 instruction `cdq` copies the sign bit of `eax` into every
+bit of `edx`. This is **sign extension**. It takes one byte, `99` in hex.
 
 ```forth excerpt=cc/090-cc-emit.fth lines=245-247
 : cc-emit-mov-edx:eax-imm32
@@ -17,25 +21,31 @@ shorter way. Load `eax`, then copy its sign bit into every bit of
   x{ 99 } ;                                       \ cdq
 ```
 
-The word `x{` uses the [same hex reader as `c{`](control.md#where-the-bytes-go).
+In the comment, `imm32` stands for a 32-bit **immediate**, a value
+stored in the instruction itself. The byte `b8` tells the processor
+to load the next four bytes into `eax`.
+
 Follow `b8` through three steps.
 
-1. **Load the compiler.** Inside the Forth definition, `x{ b8 }`
-   compiles a literal and a call to `cc-emit-byte` into the dictionary.
-2. **Compile the C file.** That call writes `b8` at offset `0xcc`
-   in `cc-out-buf` and advances `cc-out-pos` to the next free byte.
-   Then `cc-emit-4le` takes 42 off the Forth stack and
-   writes `2a 00 00 00`, least significant byte first. The last
-   call to `cc-emit-byte` appends `99`.
+1. **Load the compiler.** The word `x{` uses the
+   [same hex reader as `c{`](control.md#where-the-bytes-go).
+   Inside the definition, `x{ b8 }` compiles a literal and a call
+   to `cc-emit-byte` into the dictionary.
+2. **Compile the C file.** The literal puts `0xb8` on top of 42.
+   `cc-emit-byte` takes `0xb8` off the stack and writes it at offset
+   `0xcc` in `cc-out-buf`. Now 42 is on top again. `cc-emit-4le`
+   takes it and writes `2a 00 00 00`, least significant byte first.
+   The last call to `cc-emit-byte` appends `99`, leaving `cc-out-pos`
+   at `0xd2`.
 3. **Run the executable.** The processor reads `b8 2a 00 00 00` as
    “load 42 into `eax`.” The sign bit is zero, so `cdq` clears `edx`.
    The pair holds `00000000:0000002a`.
 
 ## When does the short load work?
 
-Try the same steps with 2³¹, or 2,147,483,648. The low half is
-`80000000` in hex. Its sign bit is one, so `cdq` would fill the high
-half with ones. We need zeros.
+Try the same steps with 2³¹, or 2,147,483,648. We want
+`00000000:80000000`. The sign bit of `eax` is one, so `cdq` would
+give us `ffffffff:80000000`. How does the compiler spot the problem?
 
 ```forth excerpt=cc/090-cc-emit.fth lines=258-263
 : cc-emit-mov-edx:eax-int
@@ -46,15 +56,20 @@ half with ones. We need zeros.
   then, ;
 ```
 
-The compiler treats a leading minus as a separate operator. The
-literal itself is always nonnegative. `dup` keeps the original
-value for the writer. If division by 2³¹ gives zero, the compiler
-chooses the short load. Otherwise it writes separate loads for
-`eax` and `edx`. Even `42LL` takes the short path.
+The parser treats a leading minus as a separate operator, so the
+literal itself is nonnegative. `dup` saves a copy for the load.
+Unsigned division by 2³¹ gives zero exactly when the value fits
+in the range of a signed 32-bit integer. For both `42` and `42LL`,
+the quotient is zero and the `else,` branch writes the same six bytes.
 
-That accounts for `b8 2a 00 00 00 99`. Look again at the
-[executable](load.md#follow-42-from-text-to-exit-status). The next
-byte is **another `99`**. Who wrote it? Follow `cc-parse-expr` back
+For 2³¹ the quotient is one. `cc-emit-mov-edx:eax-imm64` writes
+two five-byte instructions. The first, `b8 00 00 00 80`, loads
+the low half into `eax`. The second, `ba 00 00 00 00`, loads
+zero into `edx`.
+
+Look again at the [executable for 42](load.md#follow-42-from-text-to-exit-status).
+At offset `0xd2`, just past `b8 2a 00 00 00 99`, there's
+**another `99`**. Who wrote it? Follow `cc-parse-expr` back
 to [its caller](cc-statements.md#who-consumes-the-semicolon).
 
 ## Source for the executable format and instructions

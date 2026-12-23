@@ -1,17 +1,16 @@
 # From a file to a word
 
-Three words take us from the letters `dup` to the code for copying
-a cell. `key` reads a byte, `token` collects a name or number and
-`find` looks up that spelling.
+How does the seed get from `dup` to its first instruction?
+`key` reads a byte, `token` collects the letters and `find`
+looks up the name in the dictionary.
 
 ## Stop at the right byte
 
-The seed opens the file named on its command line and stores its
-number, the **file descriptor**, in a cell called `INPUT`. Each
-call to `key ( -- byte )` fetches `INPUT` and reads one byte. This
-lets the library switch files between calls without losing its place.
-Zero signals end of input. A failed read or an embedded zero looks
-the same.
+The seed opens the file named on its command line and stores the
+file's number, its **file descriptor**, in the cell `INPUT`.
+Each call to `key ( -- byte )` fetches `INPUT` and reads one byte,
+so the library can switch files between calls without losing its
+place. End of file, a failed read and a zero byte all give zero.
 
 <details>
 <summary>Source for key and token</summary>
@@ -125,17 +124,14 @@ byte    2 1 · d u p · +
 ```
 
 Byte values 1 through 32 separate tokens. The word `token` skips
-leading separators, collects bytes above 32 and takes the first separator
-after them. Reading `21` consumes the space at offset 2, leaving
-`d` for the next call. A token can hold up to 255 bytes. A 256th
-byte ends the run with status 2 before lookup.
+leading separators and collects bytes above 32. Reading `21`
+consumes the space at offset 2, leaving `d` for the next call.
+If a token reaches 256 bytes, the seed exits with status 2 before
+lookup.
 
-Every token goes into the same area of memory, a **buffer**. After
-`dup`, the next token overwrites only the `d` with `+`. How can
-`find` tell that we want `+` when the buffer starts with `+up`?
-
-We give it a byte count. Each call to `token ( -- addr length )`
-leaves the buffer address (`TIB`) and the length.
+The word `token ( -- addr length )` reuses one **buffer**. Each row
+shows the two cells it pushes, the buffer address (`TIB`) and a
+byte count.
 
 | Call to `token` | Bytes in use | Stack result | Next unread byte |
 |---|---|---|---|
@@ -144,29 +140,34 @@ leaves the buffer address (`TIB`) and the length.
 | Third | `+` | `TIB 1` | end |
 | Fourth | none | `TIB 0` | end |
 
-Zero length signals the end. **Use the counted bytes before the next
-call to `token`.** The seed makes that call itself whenever it reads
+The third call overwrites the `d` of `dup` with `+` and adds no
+terminating zero. The buffer starts with `+up`. The count of 1
+tells `find` to compare only `+`. Even without a final newline,
+we get that last token before the zero count signals end of input.
+
+**Use the counted bytes before the next call to `token`.**
+The seed makes that call whenever it reads
 the [next word to run](compiler-loop.md#what-the-loop-must-leave-alone).
 
-A lone `\` starts a comment. The reader skips the rest of that
-line. A backslash joined to another character is part of a name.
+A lone `\` starts a comment that lasts to the end of the line.
+Inside a longer token, a backslash is an ordinary byte.
 
 ## Follow the links
 
-Read `find ( addr length -- xt | 0 )` as “look up these bytes and
-give me the address of the code, or zero if the name is missing.”
-Forth calls that code address an **execution token** (`xt`).
+`find ( addr length -- xt | 0 )` takes the two cells from `token`
+and leaves one. A match gives the word's code address, called an
+**execution token** (`xt`). A miss gives zero.
 
-Each word has a **header** just before its code. It holds a link
-to the previous word, a length and a name. The cell `LATEST` points
-to the newest header. At each header, `find` compares the length
-and then the name bytes. The first match wins, so a new definition
-can reuse a name.
+Each word's **header** holds a link to the previous word, a length
+and a name. `LATEST` points to the newest header. From there,
+`find` follows the links, comparing lengths first, then name bytes.
+The newest definition of a name wins.
 
-Follow the last step of the search for `dup`. The header for `!`
-starts at `0x08048165`. Its first byte, the **tag**, is `18` in hex,
-or 24 in decimal. The low bit tells the compiler when to run the
-word. Shift it out to get the distance back to the previous header.
+Follow the last link in the search for `dup`. At `0x08048165` we
+reach `!`. Its name is one byte long, so we can skip it. The first
+byte of its header, the **tag**, is `18` in hex, or 24 in decimal.
+The low bit tells the compiler when to run the word. Shift it out
+to get the distance back to the previous header.
 
 ```text
 tag 24 divided by 2          = 12 bytes back
@@ -175,17 +176,16 @@ bytes at that address        =  00  03  64  75  70
                                tag   3   d   u   p
 ```
 
-The length and all three letters match. `find` saves the address of
-the tag in `LAST_FOUND` and returns **the address just past the name**.
-For `dup`, that's `0x08048159 + 2 + 3 = 0x0804815E`. The two bytes
-are the tag and the length. The same rule, `xt = header + 2 + length`,
-applies to every word.
+The length and all three letters match. `find` saves the tag address
+in `LAST_FOUND` and returns **the address just past the name**.
+Skip one byte each for the tag and length, then the name itself.
+For `dup`, that gives `0x08048159 + 2 + 3 = 0x0804815E`.
 
-What if we were still looking? A zero distance sends us to the
-four bytes **before** the tag. They hold the full address of the
-previous header. For `dup` all four bytes are zero, so the search
-ends. The other 20 built-in words each save four bytes by keeping
-the distance in the tag. That saves 80 bytes across the seed.
+If the name differs, how do we follow a link with distance zero?
+The four bytes **before** the tag hold the previous header's full
+address. For `dup` that address is zero, ending the search. The
+other 20 built-in words save four bytes each by keeping the
+distance in the tag, 80 bytes in all.
 
 <details>
 <summary>Source for dictionary lookup</summary>
@@ -238,9 +238,16 @@ EB 23                       ; jmp syscall6.return (rel8 = 0x2F4 - 0x2D1)
 
 </details>
 
-If lookup fails, the seed tries to read the token as a decimal
-number. If that fails too, it stops. Change `dup` to `DUP`. Will
-the seed reach `+`?
+In `21 dup +`, even `21` goes through `find`. Before lookup the seed
+saves `TIB` and the count on the return stack. When the search fails,
+it uses that saved pair to read the digits as a decimal number,
+leaving 21 on the data stack.
+
+Reading `dup` gives `21 TIB 3`. Lookup leaves `21 0x0804815E`.
+The seed takes the code address off the stack and calls it, so
+`dup` copies 21. The next word, `+`, adds the copies.
+
+Change `dup` to `DUP`. Will the seed reach `+`?
 
 ```forth example=seed status=2 output=DUP?\n
 21 DUP + 0 0 0 0 0 1 syscall6
@@ -254,9 +261,9 @@ with status 2 before reaching `+`.
 ## Crossing into the kernel
 
 The seed appends the question mark and newline to `DUP` in the
-buffer. It sends all five bytes with system call 4, **write**.
-Compare the arguments we need for the same request in Forth with
-the ones for exit.
+buffer. System call 4, **write**, takes the file descriptor, buffer
+address and byte count. Here's how those arguments fit into the six
+slots of `syscall6`.
 
 | Request | Stack, call number on top | What the kernel does |
 |---|---|---|
@@ -299,6 +306,5 @@ C2 04 00                    ; ret 4
 
 </details>
 
-In `21 dup +`, the 21 is ready when `find` returns the address
-of `dup`. To give `dup +` a name we can reuse with any number,
-we need to [save those calls for later](compiler-loop.md).
+To give `dup +` a name we can reuse with any number, we need to
+[save those calls for later](compiler-loop.md).

@@ -419,9 +419,9 @@ seed-over code: over  here code-start !
 </details>
 
 What about the call to `find` already compiled into [tick](library.md)?
-The line `' find ' fh-find native!` puts a jump at the original
-address of `find`. Even tick now calls `fh-find`, which uses a
-hash table to narrow the search.
+Tick still calls the original address of `find`. The line
+`' find ' fh-find native!` replaces the first five bytes there
+with a jump to `fh-find`, which uses a hash table to narrow the search.
 
 It must still return the code address of the newest exact match
 and leave its [header](reader.md#follow-the-links) in `LAST_FOUND`.
@@ -600,11 +600,15 @@ create cc-die-end    nl c,                            \ "\n"         1 byte
 </details>
 
 The list lives in an **arena**, a region of working memory with a
-pointer to the next free byte. Each entry needs 16 bytes. In a
-fresh arena the two entries start at offsets 0 and 16. Before moving
-the pointer, `cc-alloc` checks that the **proposed** total fits. If
-the second entry would cross the limit, the compiler stops before
-writing it.
+pointer to the next free byte. When we load `forth/020-cc-arena.fth`,
+`cc-arena-cap allot` reserves 32,768 bytes in the dictionary for
+the whole arena.
+
+Each list entry needs 16 bytes. For each request, `cc-alloc` checks
+that the **proposed** total fits, advances the pointer and returns
+its old value as the entry's address. In a fresh arena the two entries
+start at offsets 0 and 16. If the second entry would cross the limit,
+the compiler stops before writing it.
 
 <details>
 <summary>Source for the arena and allocation</summary>
@@ -673,5 +677,9 @@ immediately. In that case even the first eight bytes stay unused.
 The [next job](load.md), `tests/cc/job.fth`, starts with
 `include forth/layers.fth`. That list begins with the file we used
 for `choose`. After loading all the layers, the job runs
-`tinycc/tool-compile.fth`, which reserves 8 MiB for the arena.
-That's the compiler's workspace. Next we'll measure the file it writes.
+`tinycc/tool-compile.fth`. Its call to `cc-arena-map` switches the
+compiler to a fresh 8 MiB arena. The original 32 KiB stays in the
+dictionary. The switch copies no entries. The next allocation
+starts at offset 0 in the new space.
+
+Now let's measure the file the compiler writes.

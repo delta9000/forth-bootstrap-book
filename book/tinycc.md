@@ -58,17 +58,17 @@ function.
 
 Save the C file as `wrapper.c` in `forth-bootstrap/`. Use the
 [same compiler job](load.md#try-it) as before. Under QEMU, prefix
-both `./seed-forth` and `"$work/wrapper"` with `qemu-i386`.
+both `./seed-forth` and `"$wrapper_dir/wrapper"` with `qemu-i386`.
 
 ```sh
-work=$(mktemp -d)
+wrapper_dir=$(mktemp -d)
 (
   set -eu
-  ./seed-forth forth/010-lib.fth tests/cc/job.fth "$work/wrapper" wrapper.c
-  wc -c < "$work/wrapper"
-  od -An -tx1 -j144 -N5 "$work/wrapper"
+  ./seed-forth forth/010-lib.fth tests/cc/job.fth "$wrapper_dir/wrapper" wrapper.c
+  wc -c < "$wrapper_dir/wrapper"
+  od -An -tx1 -j144 -N5 "$wrapper_dir/wrapper"
   status=0
-  "$work/wrapper" || status=$?
+  "$wrapper_dir/wrapper" || status=$?
   printf 'exit %s\n' "$status"
 )
 ```
@@ -109,8 +109,9 @@ first TinyCC.
 
 The TinyCC job loads the same Forth compiler. Its driver calls
 `cc-native-program`, just as [`tool-main` did](load.md#where-does-compilation-end).
-That word writes the entry routine first. It can only fill in the
-distance once it finds `main` in the C source.
+That word writes the entry routine first. The compiler records the
+address of `main` when it finds the definition and fills in the call
+distance after parsing the whole file.
 
 The new input, `tinycc/direct-input.c`, includes `mes-libc.c` first
 and TinyCC's `tcc.c` second. The first file supplies the parts of
@@ -210,14 +211,13 @@ tcc-main
 
 </details>
 
-So far we've followed the Forth compiler as it writes a program.
-Now the program it wrote is itself a C compiler. Give it TinyCC's
-source and it can build the next compiler.
+We now have a TinyCC that can compile its own source. So far we've
+relied on Linux to run Forth. How do we build that first TinyCC on
+a machine that has no operating system yet?
 
 ## What starts the machine?
 
-In the exercises, Linux was already running. Now start at the top
-of [our map](start.md#the-whole-bootstrap-on-one-page). How early
+Return to the top of [our map](start.md#the-whole-bootstrap-on-one-page). How early
 can we use the library's [`cell[]`](library.md#where-the-next-byte-goes)?
 Follow it through the boot selected by `--forth`.
 
@@ -627,15 +627,20 @@ with GNU binutils and compares every row.
 
 </details>
 
-Two files extend that dictionary. `boot/primitives.fth` uses
-`c,` to write machine code for words such as `*` and `syscall6`.
-`boot/reader.fth` supplies `key`, `token` and `find`. Counting only
-the 512 bytes would miss some work for a reader. These two files
-and `boot/resume.fth` spell out another 297 machine-code bytes as
-numbers. Each instruction has a comment. In the pinned
-`forth-bootstrap/` checkout, run `python3 boot/test.py` with
-GNU binutils and QEMU to check those instructions. The
-test also stops inside the sector's `+` and checks that its return
+### Extending the sector
+
+Two files extend the sector's dictionary. `boot/primitives.fth`
+uses `c,` to write machine code for words such as `*` and `syscall6`.
+`boot/reader.fth` supplies `key`, `token` and `find`.
+
+How much machine code do we need to check? Beyond the 512 bytes
+in the sector, these two files and `boot/resume.fth` spell out
+297 instruction bytes as numbers. The library and compiler add
+more. Each of those 297 bytes belongs to an instruction with a
+comment. To check them against the comments, run
+`python3 boot/test.py` in the pinned `forth-bootstrap/` checkout
+with GNU binutils and QEMU. The test also stops inside the
+sector's `+` and checks that its return
 address leads back to `cell[]` before and after the kernel starts.
 
 <details>
@@ -932,17 +937,19 @@ pass records label addresses. `resolve` in `boot/passes.fth` resets
 the cursor and rewinds the input to the kernel text. On the second
 pass the assembler can calculate every jump distance.
 
-Now the kernel starts. How can it run the Forth that built it?
-Before assembly, `boot/resume.fth` stored the address of `enter`
-in memory at `0x9700`. The kernel gives the name `/seed-forth`
-to file number 4. What that name means depends on how we use it.
+The second time through, `resolve` leaves the input alone. Forth
+reaches `boot/gate.fth` and writes a short routine at `0xA100`.
+The last two words, `gate execute`, call that address. The routine
+switches back to real mode so the kernel can use the BIOS, sets up
+a stack, restores the boot drive number in `dl` and jumps to the
+kernel at **`0x7E00`**.
 
-- **Run it.** The kernel's `execve` uses the saved address like a
-  function pointer in C. It jumps straight to `enter`. The direct
-  boot never loads the 854-byte ELF from our Linux exercises.
-- **Read it.** We get a copy of the **resident dictionary**, the
-  definitions kept in memory starting at `0x30000`. The last cell
-  holds the link we saved before adding the assembler.
+How can the kernel call back into the Forth that built it?
+Before assembly, `boot/resume.fth` saved the address of `enter` at
+`0x9700`. The kernel gives file number 4 the name `/seed-forth`.
+When asked to run that file, the kernel uses the saved address like
+a function pointer in C. It jumps to `enter` without loading the
+854-byte ELF from the Linux exercises.
 
 The kernel reads files and commands from sector 257 onward.
 Here are the two commands for the full build.
@@ -1158,8 +1165,13 @@ early copies unpack it. That brings us to **15 calls** in all.
 The tools check, unpack and prepare three source archives.
 On the last call, Forth compiles TinyCC
 (`tcc-0.9.26-1147-gee75a10c`) with the Mes library. After the
-build, the host follows the links in the exported `/seed-forth`
-to `runs` and checks that it holds 15.
+build the guest exports the results. This time it **reads**
+`/seed-forth`. Reading file 4 copies the resident dictionary
+starting at `0x30000`. The last cell holds the link saved before
+we added the assembler. The host follows the links to `runs` and
+checks that it holds 15. The snapshot leaves out the last job's
+definitions and the sector itself. Even the `+` that `cell[]`
+calls is outside those bytes.
 
 <details id="the-first-job-on-either-disk">
 <summary>Compare the two boots and how they select a job</summary>
@@ -1219,18 +1231,24 @@ include tinycc/tool-compile.fth
 
 ## Compare the right files
 
-Either boot gives us the same `tcc-mes`, built with our compiler
-written in Forth. Now compare it with a build from another project.
-The live-bootstrap project builds its `tcc-mes` with MesCC, the C
-compiler in GNU Mes. Both projects then follow
+Both of our boots use the Forth compiler to build `tcc-mes` and
+check it against the same digest. Now change **which compiler
+builds the first TinyCC**. The live-bootstrap project uses MesCC,
+the C compiler in GNU Mes. We can compare the results using its
+[published digests](https://github.com/fosslinux/live-bootstrap/blob/a49273cbb5c381b851198bc1e53c294702f4f7c9/steps/tcc-0.9.26/tcc-0.9.26.x86.checksums)
+without rerunning MesCC.
+
+From `tcc-mes` onward both builds follow the compiler stages in
 `steps/tcc-0.9.26/pass1.kaem`.
 `tcc-mes` builds `tcc-boot0`, which builds `tcc-boot1`, which builds
 `tcc-boot2`. The script installs that last build as `tcc`.
 
 **Read across each row** to compare the two routes. The table
 shows the first eight hex digits of each SHA-256 digest from
-`tinycc/README.md`. The checks use all 64. Where do the digests
-first agree? Which two compilers produced that pair of files?
+`tinycc/README.md`. The last column names the reference used for
+each full 64-digit check. A **pin** is an expected digest recorded
+in advance. Where do the digests first agree? Which two compilers
+produced that pair of files?
 
 | File in `/usr/bin` | Forth route | Published by live-bootstrap | Reference for the Forth route |
 |---|---|---|---|
@@ -1260,17 +1278,18 @@ library, then to compile TinyCC again. With a new compiler and
 freshly built libraries, the next build can produce different
 bytes. Both routes agree on that result too.
 
-A **pin** is an expected digest recorded in advance. Who supplied
-the reference for each check?
+Which files does the host check after the boot?
 
 - The first two files must match this project's own pins in
   `tests/pins/tinycc.sha256`. A change to `tcc-boot0` fails the
   check even if the final `tcc` still matches.
-- The last two compilers and six installed library files must match
-  live-bootstrap's `tcc-0.9.26.x86.checksums`. Of the 32 files the
-  host reads back from the boot, only these eight are checked
-  against those published digests.
-- Both boots check the same 31 outputs. The **remaining file**,
+- The last two compilers and six installed startup and library files
+  must match live-bootstrap's published digests. These six files
+  come from the final compiler. It builds five as `tcc-boot2`, then
+  builds `libgetopt.a` under its installed name, `tcc`.
+- Another 21 tools and intermediate files have local pins. That
+  makes 23 local checks and eight published ones.
+- The **remaining file** of the 32 exports,
   `/seed-forth`, depends on the boot. The default checks the ELF
   against the [pin from our first exercise](start.md#try-the-first-file).
   With `--forth` the host checks the resident dictionary at export
@@ -1307,8 +1326,10 @@ python3 tools/fetch-archives.py $(awk '{print $2}' tinycc/SOURCES)
 
 Expect `resident Forth: 15 jobs` and `one-boot-check: OK, 32 files`.
 The script builds a fresh disk under `build-out/boot/tinycc/`.
-The guest overwrites its first sectors with the results. Open
-`export.sha256` there to check the four compiler rows yourself.
+The guest overwrites its first sectors with the results.
+Compare the first four lines of `export.sha256` in that directory
+with the first four in `published.sha256`. The first two pairs
+should differ and the last two should match.
 
 Now give your new compiler the example we gave the boot sector.
 
@@ -1372,10 +1393,9 @@ without doing the build.
 
 </details>
 
-We use live-bootstrap's published digests without rerunning MesCC.
-Agreement is evidence about the files we checked. Both routes
-share sources, build commands and a target, so they could share
-a defect.
+Agreement is evidence about the files we checked. The Forth and
+MesCC routes share sources, build commands and a target, so they
+could share a defect.
 
 ## Rebuild the path from memory
 
@@ -1389,9 +1409,10 @@ instruction? Which step first compiles C? When does TinyCC take over?
 The sector reads Forth definitions, including the library and the
 assembler. The assembler uses `cell[]` to encode register numbers
 as it writes the kernel. The kernel calls back into the resident
-dictionary to run the first job. That job loads the compiler and
-builds `kaem` from C. Under `kaem`, Forth builds the tools that
-prepare the sources, then builds `tcc-mes`. Now TinyCC takes over.
+dictionary to run the first job. Each job loads the C compiler
+afresh. The first builds `kaem` from C. Under `kaem`, Forth builds
+the tools that prepare the sources, then builds `tcc-mes`.
+Now TinyCC takes over.
 `tcc-mes` builds `tcc-boot0`, which builds `tcc-boot1`.
 
 If you drew a separate executable for the compiler written in

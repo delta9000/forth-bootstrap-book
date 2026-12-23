@@ -27,12 +27,11 @@ will `find` see in each case?
 <details>
 <summary>Check the spelling in the buffer</summary>
 
-Inside tick the two compiled calls run back to back. The buffer
-still holds `half` when `find` runs.
+Either way, `token` leaves `TIB 4`. Inside tick the compiled call
+to `find` runs while those four bytes still spell `half`.
 
 At the top level the interpreter [reuses the buffer](compiler-loop.md#what-the-loop-must-leave-alone)
-to read `find`, overwriting all four letters of `half`. So `find`
-looks up **itself**.
+to read `find`. Now the same `TIB 4` makes `find` look up **itself**.
 
 </details>
 
@@ -102,19 +101,18 @@ reads `die`, and the exit status is still 42.
 
 ## Where the next byte goes
 
-To build `half` we need two addresses. The word `here-addr` gives us
-the address of the cell `HERE`. The word `here` fetches its contents,
-the address of the first free byte.
+Think of `HERE` as a C pointer `unsigned char *p` to the first free
+dictionary byte. Then `here-addr` gives us `&p` and `here` runs
+`here-addr @` to fetch `p`.
 
-Count the seed's cells from zero. `STATE` is cell 0, `LATEST` is
-cell 1 and `HERE` is cell 2. We can get the same address as
-`here-addr` with `2 state cell[]`. The library word `cell[]` swaps
-the index and the base address, multiplies 2 by 8 bytes per cell
-and adds the result to the base. That gives us `state 16 +`.
+`STATE`, `LATEST` and `HERE` occupy cells 0, 1 and 2. So
+`2 state cell[]` gives the same address as `here-addr`.
+The word `cell[]` runs `swap 8 * +` to add eight bytes per
+cell to the base address, giving `state 16 +`.
 
-Suppose `here` gives A. Trace `184 c,` through
-`: c, here c! here 1 + here-addr ! ;`. The byte store `c!` writes
-hexadecimal `B8` at A. The cell store `!` writes A+1 into `HERE`.
+Trace `184 c,` through `: c, here c! here 1 + here-addr ! ;`.
+As in `*p++ = 184`, we write a byte and advance the pointer.
+Here `c!` writes hex `B8` at `p` and `!` stores `p + 1` in `HERE`.
 
 <details>
 <summary>Source for the cursor and the two writers</summary>
@@ -329,16 +327,21 @@ are `00 00 00`.
 
 ## The bytes of half
 
-In `: constant : push-body, 0 state ! ;` the inner colon compiles as a
-call. When `constant` runs, that call reads `half`, builds its header
-and enters compile mode. `push-body,` takes the waiting 21 and writes
-an 18-byte push followed by a return. `0 state !` restores interpretation.
+In `: constant : push-body, 0 state ! ;` the first colon starts
+`constant` and the final `;` ends it. The seed compiles the second
+colon as a call.
+
+In `21 constant half` that call reads `half`, writes its header
+and sets `STATE` to 1. The interpreter checks the mode on the next
+token. Until then `constant` keeps running. First `push-body,` consumes
+21 and writes an 18-byte push and a three-byte return. Then `0 state !`
+restores interpret mode in time for `'`.
 
 Why 18 bytes? The [seed's literal](compiler-loop.md#a-name-gets-the-first-chance)
-took 15. Both versions use ten bytes to load the two halves of 21.
-To save the previous top of stack, the seed spends five bytes
-calling `dpush`. The library writes its first three instructions
-directly into `half`. One subtraction and two stores take eight bytes.
+took 15. Both spend ten bytes loading the two halves of 21. To save
+the previous top, the seed uses a five-byte call to `dpush`. The
+library writes the subtraction and two stores directly into `half`,
+using eight bytes.
 
 | Offsets from `here` before `constant` | Contents |
 |---|---|

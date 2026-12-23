@@ -55,10 +55,18 @@ C3                          ; ret
 
 ```
 
-Subtracting eight from `esi` makes room. Two stores save the cell
-and leave `edx:eax` intact. A compiled number calls the same
-helper before loading its own two halves. On an empty stack the
-saved bytes have no meaning. The seed never checks stack bounds.
+The stack grows toward lower addresses. Subtracting eight from
+`esi` makes room for one cell. In the `dup` row, the two stores
+put 21 at `S − 8` and 0 at `S − 4`. That's the same value we
+still have in `edx:eax` as `0:21`.
+
+Now `+` writes the sum into that memory cell. It loads both halves
+back into the registers, advancing `esi` by four bytes each time.
+That puts `esi` back at `S` and leaves just 42 on the stack.
+
+A compiled number calls `dpush` before loading its own two halves.
+On an empty stack the saved bytes have no meaning. The seed never
+checks stack bounds.
 
 <details>
 <summary>Source for dup, stores, swap and drop</summary>
@@ -139,7 +147,9 @@ C2 04 00                    ; ret 4
 ### A test that a half-width copy would fail
 
 In `21 dup +` every high half is zero. Try doubling 2³² instead.
-The shell sees only the low eight bits, so how can we make a
+Call that number `B` (`4294967296`). Adding 1 to the high half
+adds `B` to the cell, so `1:0` means `B` and `2:0` means `2 × B`.
+The shell sees only the low eight bits. How can we make a
 missing high half show up in the exit status?
 
 The word `/` divides the second value by the top one, treating
@@ -153,11 +163,12 @@ What status would expose the mistake?
 0 0 0 0 0 1 syscall6
 ```
 
-Call `4294967296` (2³²) `B`. Adding one to `B − 1` carries into
-the high half, giving `1:0`. Now `dup +` gives `2 × B`. Adding
-another `B` and dividing by `B` gives **exit status 3**. If the
-copy has a zero high half, it contributes nothing and we get 2.
-Dividing by 2³² brought the high half down where the shell can see it.
+The first number, `B − 1`, fills all 32 bits of the low half.
+Adding one resets that half to zero and carries 1 into the high
+half. Now `dup +` doubles `1:0` to `2:0`. Adding another `B`
+gives `3:0`. Dividing by `B` gives `0:3`, so the shell sees
+**exit status 3**. If the copy is `0:0`, the sum before division
+is only `2:0` and the shell sees 2.
 
 <details>
 <summary>Source for arithmetic and bit operations</summary>
@@ -259,16 +270,18 @@ EB 07                       ; jmp cfetch.extend (rel8 = 0x223 - 0x21C)
 
 ## A return address has a high half too
 
-When `dup` calls `dpush`, the processor saves the address of the
-instruction after the `call` on a separate **return stack** at
-`esp`. The helper's `ret` takes that address off the stack and
+When `dup` calls the seed's private helper `dpush`, the processor saves
+the address of the instruction after the `call` on a separate
+**return stack** at `esp`. This address takes four bytes. The
+helper's plain `ret` takes those four bytes off the stack and
 resumes `dup` there.
 
-Forth moves return addresses between stacks as whole cells. Before
-calling a Forth word, the caller pushes four zero bytes. The `call`
-adds the four-byte return address, completing the cell. The word's
-`ret 4` takes that address and discards **four more bytes**, the
-zero high half. So `ret 4` consumes exactly one cell.
+The return stack holds both saved data and return addresses. To
+give them the same size, the caller pushes four zero bytes before
+calling a Forth word. The `call` adds the four-byte return address,
+completing the cell. The word's `ret 4` takes that address and
+discards **four more bytes**, the zero high half. So `ret 4`
+consumes exactly one cell.
 
 The word `>r` moves a cell from the data stack to the return stack.
 `r>` moves one back. Suppose our word starts with 21 on the data

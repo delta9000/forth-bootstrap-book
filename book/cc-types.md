@@ -19,9 +19,17 @@ suffix, 42 fits a signed 32-bit `int`. The suffix `LL` selects
 | `return 42;` | `int` | `int` |
 | `return 42LL;` | `long long` | `int` |
 
-The parser saves the expression type in `cc-last-expr-type`. To
-finish the return, it reads `cc-native-return-type` and writes
-instructions to convert the result to the type the caller expects.
+Does `42LL` change what `main` returns? Before reading the body,
+`cc-native-function` saves the code for `int` in `cc-native-return-type`.
+When the parser reaches `42LL`, it stores the code for `long long`
+in a separate cell, `cc-last-expr-type`. When the parser puts the
+semicolon back, `tok-num` already holds 59, the code for `;`.
+The expression type is still safe in its own cell.
+
+To finish the statement, `cc-parse-return` uses the saved return type
+to generate the conversion to `int`. The conversion keeps the low
+four bytes of `42LL`, which hold all the bits needed to represent 42.
+Either way, the caller gets the `int` value 42.
 
 ## Fit a type in one cell
 
@@ -37,6 +45,12 @@ The base code `ty-int` is 2. For a plain `int` we start with `2 0`.
 `swap` gives `0 2`. Multiplication by 65,536 moves the 2 left by
 sixteen bits. Finally `swap +` adds zero, giving `0x00020000`.
 For `int *`, start with `2 1` and get `0x00020001`.
+
+How does the compiler get a size from that code? For `0x00020000`,
+`ty-size` finds zero pointer levels, extracts the base code 2 with
+`ty-base` and returns 4 bytes for an `int`. For `0x00020001`,
+`ty-size` sees one pointer level and immediately returns 4 bytes,
+the size of a pointer on this target.
 
 ## Find the visible declaration
 

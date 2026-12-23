@@ -22,24 +22,16 @@ character, preserving everything below it.
 
 ## Building both paths
 
-`if,`, `else,` and `then,` are immediate. They run while we define
-`choose`. At `if,` we haven't read `72` yet, so we don't know where
-the second path starts.
+When the interpreter reads `if,`, where is the flag? It's still
+on the next line of `choose.fth`. The immediate words `if,`, `else,`
+and `then,` run while we define `choose`. They build both paths.
+We supply the flag when we call `choose`.
 
-We can still write the call to `0branch`. We reserve an eight-byte
-cell after it for the destination and leave the cell's address on
-the data stack. That address is a **fixup**. It tells us where to
-write the answer once we know it.
-
-Compiling `72` leaves the fixup alone. Then `else,` writes the jump
-over the second path. Now `here` points to the start of that path.
-We store this address in the first cell and leave the second cell's
-address for `then,`.
-
-By the time we load `choose.fth`, the library's [own interpreter](#who-reads-the-next-token)
-has taken over from the seed. It compiles plain numbers like `72`
-with the same [18-byte push](library.md#the-bytes-of-half) we saw
-in `half`. Count bytes from the start of the body, B.
+Let B be the address of the first instruction in `choose`. The
+library's [own interpreter](#who-reads-the-next-token) has taken
+over from the seed, so each number compiles to the same
+[18-byte push](library.md#the-bytes-of-half) we saw in `half`.
+Follow `here` down the table as the interpreter writes the body.
 
 | Input | Bytes from B | What runs later |
 |---|---:|---|
@@ -51,11 +43,24 @@ in `half`. Count bytes from the start of the body, B.
 | `105` | 48–65 | Push 105 |
 | `;` | 66–68 | Return |
 
+When `if,` writes the call to `0branch`, the second path has no
+address yet. So `if,` reserves eight bytes after the call and
+leaves B+7 on the data stack. This **fixup** tells us where to
+write the destination once we know it.
+
+Compiling `72` leaves B+7 on the stack. Then `else,` writes a call
+to `branch` to skip over the second path and reserves another cell
+at B+40. Only now does `here` point to the start of the second path,
+B+48. So `else,` stores B+48 at B+7 and leaves B+40 on the stack.
+
+Why is there no row for `then,`? Compiling `105` has already
+advanced `here` to B+66. The word `then,` stores B+66 at
+B+40 without advancing `here`. Both paths now lead to the return.
+
 ## Taking one path
 
-Suppose we've pushed 72 and called `branch`. Its return address,
-B+40, points to data. Use the table to find where `branch` must
-return to skip the push of 105 and leave 72 on the data stack.
+We've pushed 72 and called `branch`. Its return address, B+40,
+points to data. Where must `branch` return to skip the push of 105?
 
 On paper, fill the gap in `: branch ___ ;` with three words.
 Your definition should still work if the second path grows longer.
@@ -79,22 +84,37 @@ processor back to B+40 to run the target cell as code.
 
 </details>
 
-The jump takes us to B+66, **stored at B+40**. Now try `0branch`.
-Its return address is B+7. Stepping over the cell gives B+15.
-Fetching its contents gives B+48, another 33 bytes along.
-We can choose by adding either 33 or zero to B+15.
+The jump takes us to B+66, **stored at B+40**. Now go back to the
+first call in `choose`. When `choose` runs, how can `0branch` pick a
+return address using only arithmetic, logic and stack operations?
 
-`0=` turns the flag into a **mask**, all ones for zero and all zeros
-otherwise. The word `and` keeps only the bits set in both inputs.
+Its return address, B+7, gives us both possible destinations.
+Stepping over the eight-byte cell takes us to B+15. Fetching the
+cell gives B+48. The difference is 33 bytes, so we can start at
+B+15 and add either 33 or zero.
+
+The word `0=` turns the flag into a **mask**. For a zero flag it
+sets all 64 bits. For any other flag it clears them all. The word
+`and` works like C's bitwise `&`, so `mask & 33` keeps every bit
+of 33 or clears them all.
 
 | Flag | Mask from `0=` | Mask AND 33 | Return to | Push |
 |---|---|---|---|---|
 | 1 | All zeros | 0 | B+15 | 72 |
 | 0 | All ones | 33 | B+48 | 105 |
 
-Either way, the return lands on the first instruction of the
-chosen path. We'll use that fact to check a shorter version of
-`choose`.
+What if a true result from `0=` were 1, as in a C comparison?
+Then `1 & 33` would give 1. We'd return to B+16, one byte into the
+instruction at B+15. With all 64 bits set, we land exactly at
+B+48, the start of the push of 105.
+
+Why does `0branch` need two copies of B+15? Start with the flag on
+the data stack. After `0= r> dup @ swap 8 +` the data stack holds
+`mask B+48 B+15`, top on the right. We need B+15
+for both the subtraction and the addition, so `dup >r` saves a copy
+on the return stack. Then `- and` subtracts B+15 from B+48 and masks
+the difference. Finally `r> + >r` adds the result to the saved B+15
+and puts the chosen address on the return stack.
 
 <details>
 <summary>Source for branches, loops and early returns</summary>

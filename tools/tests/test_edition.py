@@ -1,4 +1,5 @@
 """Exercise the publication boundary without running seed or generated code."""
+import ast
 import contextlib
 import hashlib
 import importlib.util
@@ -264,6 +265,27 @@ class BuildComparison(unittest.TestCase):
         local = {path: digest[:8] for digest, path in re.findall(r"^([0-9a-f]{64})  (\S+)$", pins, re.M)}
         self.assertEqual(rows[0][1], local["tinycc/tcc-first"])
         self.assertEqual(rows[1][1], local["tinycc/junction/usr/bin/tcc-boot0"])
+        # The book's exercises need no upstream archives. Compare its
+        # prefixes with the pinned project's transcription. The boot
+        # checks the last two compilers against the upstream manifest.
+        comparison = (edition.SOURCE / "tinycc/README.md").read_text()
+        upstream = re.findall(r"^\| *`/usr/bin/(tcc[\w-]*)` *\| *`([0-9a-f]{8})(?:…|\.\.\.)?` *\|",
+                              comparison, re.M)
+        self.assertEqual([(name, digest) for name, _, digest in rows], upstream)
+        sources = (edition.SOURCE / "tinycc/SOURCES").read_text()
+        commit = re.search(r"live-bootstrap-([0-9a-f]{40})\.tar\.gz", sources)[1]
+        self.assertIn(f"fosslinux/live-bootstrap/blob/{commit}/steps/tcc-0.9.26/"
+                      "tcc-0.9.26.x86.checksums", chapter)
+
+    def test_last_c_example_is_the_program_sent_to_guest_tinycc(self):
+        # Read the literal without importing or running the boot test.
+        script = (edition.SOURCE / "tests/tinycc/answer.py").read_text()
+        source, = [ast.literal_eval(node.value) for node in ast.parse(script).body
+                   if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+                   and node.targets[0].id == "SOURCE"]
+        chapter = (edition.BOOK / "tinycc.md").read_text()
+        examples = re.findall(r"^```c\n(.*?)^```$", chapter, re.M | re.S)
+        self.assertEqual(examples[-1], source)
 
 
 class ExecutedExamples(unittest.TestCase):
