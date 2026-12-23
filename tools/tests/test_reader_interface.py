@@ -13,6 +13,46 @@ NODE = shutil.which("node")
 
 @unittest.skipUnless(NODE, "Node.js is needed to execute reader.js")
 class ReaderInterfaceTests(unittest.TestCase):
+    def test_compiler_stage_captions_stay_outside_the_listing(self):
+        result = subprocess.run(
+            [NODE, "-e", """
+const fs = require("node:fs");
+const vm = require("node:vm");
+const codes = ["forth run=emit", "forth step=digits", "forth step=digits",
+    "forth run=digits", "forth example=seed", "sh run=digits", "forth file=lib.fth"]
+    .map(info => ({
+        classList: ("language-" + info + " hljs").split(" "),
+        textContent: "42",
+        parentElement: {before(label) { this.caption = label; }},
+        setAttribute(name, value) { this[name] = value; }
+    }));
+const main = {
+    addEventListener() {},
+    querySelectorAll(selector) { return selector === "pre > code" ? codes : []; }
+};
+const document = {
+    getElementById() {}, querySelector() { return main; }, createElement() { return {}; }
+};
+vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), {
+    document, window: {addEventListener() {}}, location: {hash: ""}
+});
+process.stdout.write(JSON.stringify(codes));
+""", str(ROOT / "theme/reader.js")], text=True, capture_output=True, check=True,
+        )
+        codes = json.loads(result.stdout)
+        labels = [code["parentElement"].get("caption", {}) for code in codes]
+        self.assertEqual([label.get("textContent") for label in labels], [
+            "Run emit · First run line",
+            "Add to digits · Keep these definitions",
+            "Add to digits · Keep these definitions",
+            "Run digits · Replace the previous run line",
+            None, None, "Source · lib.fth",
+        ])
+        self.assertEqual(len({label["id"] for label in labels[:4]}), 4)
+        for code, label in zip(codes, labels):
+            self.assertEqual(code["textContent"], "42")
+            self.assertEqual(code.get("aria-describedby"), label.get("id"))
+
     def test_listing_arrows_keep_native_defaults_and_stay_local(self):
         result = subprocess.run(
             [NODE, str(ROOT / "tools/tests/reader_keyboard_runner.js")],

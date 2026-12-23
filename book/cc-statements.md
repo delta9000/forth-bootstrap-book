@@ -1,12 +1,112 @@
-# Finishing the return
+# Give main a caller
 
-The six bytes that load 42 end in `99`. The next byte is also
-`99`. To find out where the two instructions come from, follow
-`cc-parse-return` through `return 42;`.
+Imagine that another function wants the answer we just
+computed. Our last nine bytes would end the process before
+the caller could use it. Move those bytes into a small
+**entry routine**. Let it call `main`, wait for the result
+in `eax` and only then ask Linux to exit.
+
+```text
+entry    call main        ← save the address of the next instruction
+         exit with eax    ← resume here
+main     compute 42
+         return           ← take the saved address
+```
+
+## Turn the result into a return
+
+The bootstrap has words for starting and ending a function.
+Layer 110 gives us the bookkeeping, 112 and 115 read statements
+and declarations, and 117 through 119 supply entry, initialization
+and system calls. We'll use their instruction writers with our
+own parser first.
+
+```forth step=main
+include cc/110-cc-decl.fth
+include cc/112-cc-stmt.fth
+include cc/115-cc-native.fth
+include cc/117-cc-native-program.fth
+include cc/118-cc-native-init.fth
+include cc/119-cc-runtime.fth
+
+: return,
+  result,
+  ty-int 0 ty-make cc-emit-convert-edx:eax
+  cc-emit-epilogue ;
+: main,
+  open-main
+  cc-here-vaddr cc-main-vaddr !
+  0 cc-emit-prologue
+  return,
+  close-main
+  cc-emit-zero-edx:eax cc-emit-epilogue ;
+```
+
+`result,` still handles `return`, the expression and `;`.
+`return,` converts that result to the type declared by
+`int main`, then emits an **epilogue**, the instructions
+that restore the caller's stack and return.
+
+`main,` remembers the address of the next instruction in
+`cc-main-vaddr`, so we can fill in the call later. Its
+**prologue** sets up the stack. Zero says we need no
+space for local variables yet. The last line emits a
+fallback return of zero. Our explicit return will skip it.
+
+## Put the caller first
+
+We used the file size for both lengths in the ELF header.
+What if a program needs more memory than that? The bootstrap can reserve extra zeroed space after
+the file's contents. Its entry code needs the address just
+past that space. We can now use `cc-finalize-elf`, which
+patches that address as well as the two lengths. Our
+98-byte program had no instruction to patch for this purpose.
+
+```forth step=main
+defer program
+' main, is program
+: compile-file
+  read-source cc-globals-init start-file
+  cc-native-entry cc-native-runtime
+  program
+  cc-ni-finish cc-patch-call-main
+  cc-finalize-globals cc-finalize-elf send-file ;
+```
+
+`cc-globals-init` prepares storage for objects outside functions.
+`cc-native-entry` writes the caller. `cc-native-runtime` adds
+a helper for system calls. Both come before `program`, whose
+action we set to `main,`. After it runs, `cc-ni-finish` finishes
+the routine that initializes objects and `cc-patch-call-main`
+fills in the call. There are no global objects here, so
+`cc-finalize-globals` has no data to append.
+
+```forth run=main
+compile-file
+```
+
+```sh
+python3 ../tools/steps.py main > "$work/cc.fth"
+printf '%s\n' 'int main(void) { return 42; }' > "$work/answer.c"
+build < "$work/answer.c"
+od -An -tx1 -j204 -N12 "$work/out"
+```
+
+The file has grown to 226 bytes and still exits with 42.
+The first load in `main` now starts at offset 204, or `0xcc`.
+The line below contains **two** copies of `99`.
+
+```text
+b8 2a 00 00 00 99 99 8d 65 08 5d c3
+```
 
 ## Who consumes the semicolon?
 
-`cc-parse-stmt` has already read `return`. A function returning
+Our `result,` checks the semicolon before emitting the return.
+Let's compare the bootstrap's order. It has to recognize
+`return;` as well as `return 42;`.
+
+In the full compiler, `cc-parse-stmt` has already read `return`. A function returning
 `void` can use a bare `return;`, so `cc-parse-return` checks what
 comes next. Each `[char] ;` below supplies the character code 59
 for a C semicolon. The final `;` ends the Forth definition.
@@ -80,8 +180,7 @@ What will the second `cdq` change? Both instructions copy the same
 sign bit into every bit of `edx`, so the pair stays `00000000:0000002a`.
 
 There's no enclosing `switch`, so `cc-emit-switch-unwind` writes
-nothing. The last five bytes form the **epilogue**, the instructions
-that restore the caller's stack and return.
+nothing. The last five bytes form the epilogue.
 
 | Offset | Bytes | What the processor will do |
 |---|---|---|
@@ -90,6 +189,10 @@ that restore the caller's stack and return.
 | `0xd3` | `8d 65 08` | Restore the stack pointer. |
 | `0xd6` | `5d` | Recover the caller's frame pointer. |
 | `0xd7` | `c3` | Return to the caller. |
+
+Each call gets its own stretch of stack, its **frame**.
+While the function runs, `esp` moves with each push and pop.
+The **frame pointer** `ebp` gives us a fixed point to measure from.
 
 Why does `lea esp, [ebp+8]` at `0xd3` need that `08` when `main`
 has no local variables? Follow the stack pointer `esp` down
@@ -117,29 +220,9 @@ The `lea` sets `esp` to `ebp + 8`, skipping any locals and the gap.
 four bytes to the return address. Then `ret` takes that address
 off the stack and resumes the caller with 42 still in `eax`.
 
-<details>
-<summary>Check a jump between two returns</summary>
 
-In the [example with two declarations of x](cc-types.md#find-the-visible-declaration),
-a false condition must skip the inner return. As in the
-[second version of `choose`](arena.md#keeping-a-decision-alive),
-the compiler leaves room for a jump and fills in the distance
-when it knows where the other path starts.
-
-| File offset | What goes there |
-|---|---|
-| `0xeb` | Jump if zero, encoded as `0f 84 1f 00 00 00`. |
-| `0xf1` | Start of the block that returns 7. |
-| `0x110` | Start of the outer return. |
-
-The processor measures from the end of the jump. Add `0x1f` to
-`0xf1` to reach `0x110`. Changing the first initializer to zero
-would take this jump and return zero.
-
-</details>
-
-We can now read all twelve bytes of `return 42;`.
-[Who calls `main`?](cc-program.md)
+Our parser and the full parser read the semicolon at different
+times. Should that change any output bytes? Let's [compare the files](load.md).
 
 ## Source for statements and return
 

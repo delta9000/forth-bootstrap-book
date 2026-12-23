@@ -58,20 +58,31 @@
         openedForPrint.clear();
     });
 
-    // A caption identifies canonical source without entering copied code text.
-    main.querySelectorAll("pre > code").forEach(code => {
-        const source = Array.from(code.classList).find(name => name.startsWith("file="));
-        const chunk = Array.from(code.classList).find(name => name.startsWith("chunk="));
-        const excerpt = Array.from(code.classList).find(name => name.startsWith("excerpt="));
-        if (!source && !chunk && !excerpt) return;
+    // Keep captions outside the copied code, including in the print edition.
+    main.querySelectorAll("pre > code").forEach((code, index) => {
+        const classes = Array.from(code.classList);
+        const source = classes.find(name => name.startsWith("file="));
+        const chunk = classes.find(name => name.startsWith("chunk="));
+        const excerpt = classes.find(name => name.startsWith("excerpt="));
+        const stage = classes.includes("language-forth") &&
+            classes.find(name => /^(step|run)=[a-z]+$/.test(name));
+        if (!source && !chunk && !excerpt && !stage) return;
         const caption = document.createElement("div");
         caption.className = "book-listing-label";
         if (excerpt) {
-            const range = Array.from(code.classList).find(name => name.startsWith("lines="));
+            const range = classes.find(name => name.startsWith("lines="));
             caption.textContent = "Excerpt · " + excerpt.slice(8);
             if (range) caption.textContent += " · lines " + range.slice(6).replace("-", "–");
         } else if (chunk) caption.textContent = "Source chunk · " + chunk.slice(6);
-        else caption.textContent = "Source · " + source.slice(5);
+        else if (source) caption.textContent = "Source · " + source.slice(5);
+        else {
+            const [kind, name] = stage.split("=");
+            caption.textContent = kind === "step" ? `Add to ${name} · Keep these definitions` :
+                name === "emit" ? "Run emit · First run line" :
+                `Run ${name} · Replace the previous run line`;
+            caption.id = `compiler-stage-${index}`;
+            code.setAttribute("aria-describedby", caption.id);
+        }
         code.parentElement.before(caption);
     });
 

@@ -405,10 +405,10 @@ class ExecutedExamples(unittest.TestCase):
     def test_changed_branch_displacement(self):
         image = bytearray(0x110)
         image[0xeb:0xf1] = bytes.fromhex("0f 84 1f 00 00 00")
-        tryit.check_trace("cc-types.md", image)
+        tryit.check_trace("cc-branch.md", image)
         image[0xed] += 1
         with self.assertRaisesRegex(ValueError, "offset 0xeb"):
-            tryit.check_trace("cc-types.md", image)
+            tryit.check_trace("cc-branch.md", image)
 
 
 if __name__ == "__main__":

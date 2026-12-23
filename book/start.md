@@ -57,7 +57,7 @@ down the table, ask **what can we run now?**
 | [Forth definitions](boot.md#extending-the-sector) | The remaining words the library needs. We can define `syscall6` now and use it once the kernel runs. |
 | [Forth library](library.md) | Words for branches and arrays. Input still comes from memory until the kernel can open files. |
 | [Assembler written in Forth](boot.md#one-word-on-both-sides-of-the-kernel) | A kernel that can run programs and call back into Forth. |
-| [C compiler written in Forth](load.md) | A command runner, the tools to prepare the C sources and the first working TinyCC. |
+| [C compiler written in Forth](cc-first.md) | A command runner, the tools to prepare the C sources and the first working TinyCC. |
 | [TinyCC](tinycc.md#compare-the-right-files) | Successive builds of TinyCC itself. At `tcc-boot1` we match live-bootstrap's build, which starts with a different C compiler, MesCC. |
 
 A Forth **dictionary** pairs each word's name with its code.

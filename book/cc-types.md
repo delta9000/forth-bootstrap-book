@@ -1,14 +1,31 @@
-# The two types in a return
+# Why a number needs a type
 
-In `int main(void) { return 42; }` the compiler makes two decisions.
-It reads the return type of `main` from the declaration. It infers
-the type of `42` from the literal itself. Here both types are `int`.
-Change the literal to `42LL` and the answers diverge.
+Suppose we have the instruction for dividing one 32-bit number
+by another. Can we use it for `84LL / 2`? The numbers are small.
+What are those two letters asking us to do?
+
+## Where do the letters go?
+
+In `int main(void) { return 42; }`, change `42` to `42LL`.
+The decimal loop stops at the first `L`, at byte 26. Why doesn't the parser get `LL` as a separate token?
+
+Before calling the decimal loop, `cc-lex-number` saves the address
+of the `4`. When the loop returns, `cc-lex-number` reads the suffix
+`LL`. The semicolon is at byte 28, so the full spelling takes
+28 − 24 = 4 bytes. The lexer stores the start address in
+`tok-str-addr` and the length in `tok-str-len`. The parser can
+then read the spelling directly from `cc-src-buf`.
+
+| Spelling from byte 24 | `tok-num` | `tok-str-len` | Next unread byte |
+|---|---:|---:|---|
+| `42` | 42 | 2 | `;` at 26 |
+| `42LL` | 42 | 4 | `;` at 28 |
 
 ## Count bytes on the target
 
-This compiler uses the i386 ILP32 model. An `int`, a `long` and a
-pointer each occupy four bytes. A `long long` occupies eight.
+On our i386 target an `int`, a `long` and a pointer each occupy
+four bytes. That's what **ILP32** means. A pointer holds an
+address. A `long long` occupies eight bytes.
 
 `cc-integer-literal-type` checks the spelling and value. With no
 suffix, 42 fits a signed 32-bit `int`. The suffix `LL` selects
@@ -19,17 +36,11 @@ suffix, 42 fits a signed 32-bit `int`. The suffix `LL` selects
 | `return 42;` | `int` | `int` |
 | `return 42LL;` | `long long` | `int` |
 
-Does `42LL` change what `main` returns? Before reading the body,
-`cc-native-function` saves the code for `int` in `cc-native-return-type`.
-When the parser reaches `42LL`, it stores the code for `long long`
-in a separate cell, `cc-last-expr-type`. When the parser puts the
-semicolon back, `tok-num` already holds 59, the code for `;`.
-The expression type is still safe in its own cell.
-
-To finish the statement, `cc-parse-return` uses the saved return type
-to generate the conversion to `int`. The conversion keeps the low
-four bytes of `42LL`, which hold all the bits needed to represent 42.
-Either way, the caller gets the `int` value 42.
+Our `pair,` only needs the value to choose a load. The next
+operation will need the type too. In `84LL / 2` the left
+operand is a `long long`. C converts the right operand to
+`long long` before the division. Even though `main` returns
+`int`, that conversion back to `int` comes **after** the division.
 
 ## Fit a type in one cell
 
@@ -52,38 +63,21 @@ How does the compiler get a size from that code? For `0x00020000`,
 `ty-size` sees one pointer level and immediately returns 4 bytes,
 the size of a pointer on this target.
 
-## Find the visible declaration
-
-When the compiler reads the definition of `main`, it records the
-name and type in a **symbol table**. As in the Forth dictionary,
-lookup starts with the most recent visible declaration.
-`cc-sym-find` checks names in that order, comparing both length
-and bytes.
+**Your turn.** `ty-llong` is 15. Which type code belongs to
+`42LL`? How many bytes would `ty-size` give us?
 
 <details>
-<summary>Try two declarations of the same name</summary>
+<summary>Check the type before dividing</summary>
 
-Which `x` does each `return` read? Which one runs?
-
-```c example=compiler status=7
-int main(void) {
-    int x = 42;
-    if (x) { int x = 7; return x; }
-    return x;
-}
-```
-
-At `if (x)` the outer `x` is visible. The block adds a newer `x`,
-so the first `return` reads the inner one. At `}`, `cc-scope-pop`
-removes that entry and the last `return` sees the outer one again.
-The compiler emits both returns. At run time 42 is nonzero, so
-the first one runs and the status is 7.
+Multiply 15 by 65,536 and add zero pointer levels to get
+`0x000f0000`. That code gives a size of eight bytes. Our
+four-byte division instruction can't handle this operation.
 
 </details>
 
-For our original `42` we now have two numbers. The type code is
+For `42`, keep two numbers straight. The type code is
 `0x00020000`. The value is 42. The [expression parser](cc-expressions.md)
-must keep the first and generate instructions for the second.
+must remember the first while generating code for the second.
 
 ## Source for types and symbols
 

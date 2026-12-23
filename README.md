@@ -1,6 +1,7 @@
 # Forth bootstrap
 
 [Start reading](book/start.md) · [Map of the bootstrap](book/start.md#the-whole-bootstrap-on-one-page) ·
+[Build the C compiler](book/cc-first.md) ·
 [Follow 42 through the compiler](book/load.md#follow-42-from-text-to-exit-status) ·
 [Compare the two builds](book/tinycc.md#compare-the-right-files) · [Contents](book/SUMMARY.md)
 
@@ -46,6 +47,19 @@ The last chapter shows how to boot from Forth or from builder-hex0.
 Both use the Forth compiler to build TinyCC. We compare the results
 with live-bootstrap's published digests.
 
+## Build the C compiler one step at a time
+
+Start with [14 bytes of instructions](book/cc-first.md#work-backward-from-exit)
+and an ELF header. Change the number, add a lexer and build up to
+expressions, variables, loops and calls. The ten runnable Forth jobs
+reuse parts of the pinned compiler. At `main`, compare your first
+complete function with the bootstrap's output, byte for byte.
+
+You can type the definitions or extract any step from the book root.
+For example, `python3 tools/steps.py math` prints the job that handles
+`50 - 2 * 4`. The [first build](book/cc-first.md#set-up-the-file)
+shows how to compile and run it from inside `forth-bootstrap/`.
+
 ## Check the edition
 
 Use Python 3.11+, Node.js 22+, GNU binutils and the tools above.
@@ -86,6 +100,12 @@ replays live-bootstrap or boots a kernel.
   the reader, the code that resumes Forth and the two-call demo.
   A regression test compares the register example
   with the assembler and library definitions in the pinned checkout.
+- Each `step=` block adds definitions to the previous job. The
+  selected `run=` block supplies its final line. These blocks are
+  separate from the 29 reconstructed files. The static check enforces
+  step order. The full check runs all ten jobs, checks refusals,
+  examines the early instruction bytes and compares six complete
+  executables with the output of `tests/cc/job.fth`.
 - A fence marked `example=seed` or `example=library` runs as a named
   file. For `example=compiler` the checker compiles C, then runs the
   result. It compares status and both output streams. Use `hex=` for

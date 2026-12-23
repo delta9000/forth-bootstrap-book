@@ -906,5 +906,5 @@ to find a number.
 
 What would change if the job loaded a whole C compiler? The library
 would stay where it is. The compiler's definitions would belong to
-that job, just like `twice` and `answers`. We'll [run such a job](load.md)
-on Linux so we can inspect the file it writes.
+that job, just like `twice` and `answers`. Let's [build the first few bytes](cc-first.md)
+on Linux, where we can inspect them before we run them.

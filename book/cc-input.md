@@ -1,38 +1,110 @@
-# From characters to tokens
+# Read a number
 
-The line we gave the compiler contains three tokens between the
-braces. We can see the keyword `return`, the number `42` and the
-semicolon. The compiler starts with a row of bytes.
+Our first program gets 42 from a Forth literal. Let's move
+those two digits out of `cc.fth`. This time we'll type them
+into the compiler's standard input.
+
+The characters `4` and `2` arrive as bytes `34 32` in hex.
+The instruction needs `2a 00 00 00`. Copying the input would
+give us neither the right number nor the right length.
+
+## Keep the value so far
+
+What happens when we append a digit to a decimal number?
+The 4 in 42 is worth ten times as much as the 4 in 4.
+So multiply the value so far by ten and add the next digit.
+
+We'll use the bootstrap's source buffer. `cc-src-init` empties
+it and puts the cursor at the start. `cc-read-all` takes a file
+descriptor, a destination, a capacity and an error code. We
+supply descriptor 0, standard input, and save the byte count.
+Forth is still reading its own words from `cc.fth`.
+
+```forth step=digits
+: read-source
+  cc-src-init
+  0 cc-src-buf cc-src-cap 20 cc-read-all cc-src-len ! ;
+: require  0= if, 1 die then, ;
+: decimal
+  cc-peek-char digit? require
+  0 begin, cc-peek-char digit? while,
+    10 * cc-next-char [char] 0 - +
+  repeat, ;
+```
+
+Read `require` as a demand for a true flag. If the first byte
+isn't a digit, the job exits with status 1. Why make that check
+before the loop? Without it, empty input would give us a perfectly
+plausible zero.
+
+`cc-peek-char` lets us inspect a byte without taking it.
+At the end of the buffer it returns zero, which fails `digit?`.
+`cc-next-char` takes a byte and advances. Subtracting `[char] 0`
+turns the character code into a digit. Follow the Forth stack
+through `10 * cc-next-char [char] 0 - +` on the second pass.
+
+| After | Stack in decimal |
+|---|---|
+| The first pass | `4` |
+| `10 *` | `40` |
+| `cc-next-char` | `40 50` |
+| `[char] 0 -` | `40 2` |
+| `+` | `42` |
+
+Replace the previous run line with this one.
+
+```forth run=digits
+read-source start-file decimal load, cc-eof? require exit-code, finish-file
+```
+
+## Catch a mistake before it becomes a program
+
+Use the [same shell and `build` function](cc-first.md#try-it).
+If you typed the changes into `"$work/cc.fth"`, skip the first command.
+
+```sh
+python3 ../tools/steps.py digits > "$work/cc.fth"
+printf 42 | build
+printf 17 | build
+```
+
+Expect two 98-byte files in succession. The first exits with
+42, the second with 17. Each build replaces `"$work/out"`.
+Try `printf 298 | build` too. The shell sees 42 again. Use
+`od -An -tx1 -j85 -N4 "$work/out"` to see the difference between
+`2a 01 00 00` and `2a 00 00 00`.
+
+Now try `printf '42;' | build || echo "stopped at $?"`.
+Which word catches the semicolon? Why didn't `decimal` eat it?
+
+<details>
+<summary>Follow the unread byte</summary>
+
+`cc-peek-char digit?` is false at the semicolon. The loop leaves
+42 and the cursor still points at `;`. We've written a load in
+memory, but `cc-eof? require` stops the job with status 1
+before `send-file` can write anything. A trailing newline
+would stop it too. That's why we used `printf` without `\n`.
+
+</details>
+
+Keep the inputs to this experiment small and nonnegative.
+We haven't checked for overflow or handled signs. Our next
+input will be a line of C. Then we **need** that semicolon.
+
+## Read just enough
+
+The bootstrap's **lexer** groups characters into **tokens**,
+the pieces of C we'll recognize one at a time. The two characters
+`4` and `2` make one token. The semicolon makes another.
 
 ```c
 int main(void) { return 42; }
 ```
 
-The **preprocessor** expands macros and includes other files. Our
-line needs neither, so it reaches the **lexer** unchanged. The lexer
-groups bytes into tokens for the parser.
-
-<details>
-<summary>Try the same return with a macro</summary>
-
-```c example=compiler status=42
-#define ANSWER VALUE
-#define VALUE 42
-int main(void) { return ANSWER; }
-```
-
-The preprocessor replaces `ANSWER` with `VALUE` and scans the
-replacement again. That produces `42`. Both directive lines keep
-their newlines, so the lexer sees the number on line 3.
-
-</details>
-
-## Read just enough
-
-The preprocessor writes its output to `cc-src-buf`. The lexer keeps
-the position of the next unread byte in `cc-src-pos`. Counting from
-zero in our original line, the `4` is at byte 24, the `2` at 25 and
-the semicolon at 26.
+The lexer keeps the position of the next unread byte in
+`cc-src-pos`. Counting from zero, the `4` is at byte 24, the
+`2` at 25 and the semicolon at 26.
 
 How can the lexer see where the digits end and still leave the
 semicolon for the next token? Both `cc-peek-char` and `cc-next-char`
@@ -53,7 +125,7 @@ return the current byte. Only `cc-next-char` advances `cc-src-pos`.
   tk-num tok-kind ! ;
 ```
 
-When Forth loads the compiler, the first `0` compiles a push. When
+When Forth loads the lexer, the first `0` compiles a push. When
 the lexer runs, that push starts the running value at zero on
 the Forth stack. Between `begin,` and `while,` we test two conditions.
 `cc-eof? 0=` asks whether any input remains. `cc-peek-char digit?`
@@ -94,56 +166,8 @@ how to interpret the other cells.
 | `42` | `tk-num` | `tok-num` holds 42. |
 | `;` | `tk-punct` | `tok-num` now holds 59, the ASCII code for `;`. |
 
-## Give one token back
-
-After a number, `+` would continue the expression. A semicolon ends
-the statement. The expression parser has to read the next token to
-tell which it has. How can it leave the semicolon for the statement
-parser?
-
-One flag is enough. `cc-putback-token` marks the current token as
-pending. The next `cc-next-token-keep` clears the flag and uses the
-token already in the cells.
-
-```forth excerpt=cc/050-cc-lex.fth lines=650-660
-: cc-next-token-keep
-  cc-tok-pending @ if,
-    0 cc-tok-pending !
-  else,
-    cc-next-token
-  then, ;
-
-\ cc-putback-token ( -- )  Mark the current tok-* as still-pending so the
-\ next cc-next-token-keep returns it without advancing.
-: cc-putback-token
-  true cc-tok-pending ! ;
-```
-
-When the lexer reads the semicolon, `cc-src-pos` advances to 27.
-The expression parser puts the token back. The code for `return`
-then calls `cc-expect-punct-c`, which takes the pending token and
-checks that its kind is `tk-punct` and its code is 59. The position
-stays at 27 throughout both steps.
-
-## Where do the letters go?
-
-Change `42` to `42LL`. The decimal loop stops at the first `L`,
-at byte 26. Why doesn't the parser get `LL` as a separate token?
-
-Before calling the decimal loop, `cc-lex-number` saves the address
-of the `4`. When the loop returns, `cc-lex-number` reads the suffix
-`LL`. The semicolon is at byte 28, so the full spelling takes
-28 − 24 = 4 bytes. The lexer stores the start address in
-`tok-str-addr` and the length in `tok-str-len`. The parser can
-then read the spelling directly from `cc-src-buf`.
-
-| Spelling from byte 24 | `tok-num` | `tok-str-len` | Next unread byte |
-|---|---:|---:|---|
-| `42` | 42 | 2 | `;` at 26 |
-| `42LL` | 42 | 4 | `;` at 28 |
-
-The value stays the same. The two extra letters
-[change its type](cc-types.md#count-bytes-on-the-target).
+We've met the three tokens inside the braces. Now we can
+[check their order and the rest of the line](cc-return.md).
 
 ## Source for input, preprocessing and tokens
 

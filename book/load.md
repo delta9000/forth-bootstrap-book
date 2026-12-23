@@ -1,8 +1,8 @@
-# Run the compiler
+# Compare the two compilers
 
-Back on Linux, give the Forth compiler the C program from
-[the opening chapter](start.md). This job writes an executable.
-We'll measure the file, then run it to see how 42 reaches the shell.
+We've built a parser for one function. The bootstrap has a parser
+that can handle hundreds. On this one line they should produce
+**the same 226 bytes**. Is that true?
 
 ```c example=compiler status=42
 int main(void) { return 42; }
@@ -10,31 +10,32 @@ int main(void) { return 42; }
 
 ## Try it
 
-Start in `forth-bootstrap/` with the [seed built](start.md#try-the-first-file).
-Run the whole block in Bash. It creates a fresh directory so a
-failed build can't leave you running an old file. Keep this shell
-open so `$work` still points to that directory for the
-[comparison](cc-program.md#one-byte-the-shell-cannot-see).
-If you need `qemu-i386`, put it at the start of the `./seed-forth`
-line and the `"$work/answer" || status=$?` line.
+Keep the [shell from our first step](cc-first.md#set-up-the-file).
+If you skipped ahead or closed it, run that setup again, then
+rebuild [the main step](cc-statements.md#put-the-caller-first)
+with `int main(void) { return 42; }` in `"$work/answer.c"`.
+The last build left its output in `"$work/out"`. Give the
+bootstrap compiler a different output path.
 
 ```sh
-work=$(mktemp -d)
-printf '%s\n' 'int main(void) { return 42; }' > "$work/answer.c"
 (
   set -eu
-  ./seed-forth forth/010-lib.fth tests/cc/job.fth "$work/answer" "$work/answer.c"
+  "${runner[@]}" ./seed-forth forth/010-lib.fth tests/cc/job.fth \
+    "$work/answer" "$work/answer.c"
+  cmp "$work/out" "$work/answer"
   wc -c < "$work/answer"
   status=0
-  "$work/answer" || status=$?
+  "${runner[@]}" "$work/answer" || status=$?
   printf 'exit %s\n' "$status"
 )
 ```
 
+`cmp` stays silent if all the bytes match.
 Expect `226` and `exit 42`. The compiler runs silently, so under QEMU
 you may wait a minute for the first line.
 
-**Has `main` run when `wc -c` prints 226?** No. The seed compiled
+**Has the new `answer` run when `wc -c` prints 226?**
+No. The seed compiled
 the Forth words of the C compiler into its dictionary, ran them on
 `answer.c` and wrote `answer`, an ELF file that Linux can load.
 When the seed exited, Linux reclaimed the whole dictionary and
@@ -208,5 +209,5 @@ tool-main
 
 </details>
 
-We know where the driver begins and ends. To see what happens
-in between, start with [the two digits and the semicolon](cc-input.md).
+We can now follow every byte of the return. How did the
+[call find its destination](cc-program.md)?

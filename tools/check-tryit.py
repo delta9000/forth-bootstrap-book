@@ -2,13 +2,16 @@
 """Run tagged Forth and C programs by filename, without evaluating shell listings."""
 import argparse
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
+from typing import NamedTuple
 
+from steps import programs
 from edition import LIBRARY, SOURCE, fences, published_files
 
 
@@ -38,6 +41,16 @@ def run(argv, *, status=0, out=b"", err=b""):
         raise ValueError(f"expected status/stdout/stderr {(status, out, err)!r}, got {got!r}")
 
 
+class Refusal(NamedTuple):
+    code: int
+    stderr: bytes
+
+
+def diagnostic(expect):
+    code = int(expect["error"])
+    return Refusal(code, f"cc: line {expect['line']}: error {code}\n".encode())
+
+
 def check_example(where, kind, body, expect, runner):
     image = None
     with tempfile.TemporaryDirectory() as folder:
@@ -50,8 +63,8 @@ def check_example(where, kind, body, expect, runner):
             program = Path(folder) / "answer"
             command.extend(["tests/cc/job.fth", program, job])
             if "error" in expect:
-                code = int(expect["error"])
-                run(command, status=code, err=f"cc: line {expect['line']}: error {code}\n".encode())
+                refusal = diagnostic(expect)
+                run(command, status=refusal.code, err=refusal.stderr)
                 if program.exists():
                     raise ValueError("refused input left an output file")
                 return
@@ -69,7 +82,7 @@ def check_example(where, kind, body, expect, runner):
 
 def check_trace(page, image):
     # Check the instruction windows used in the worked file-offset traces.
-    if page in {"load.md", "cc-input.md"}:
+    if page in {"load.md", "cc-prep.md"}:
         if len(image) != 226:
             raise ValueError(f"expected the 226-byte return-42 program, got {len(image)}")
         windows = {24: "54 80 04 08", 68: "e2 00 00 00 e2 00 00 00",
@@ -89,7 +102,21 @@ def check_trace(page, image):
                    0xe1: "55 83 ec 08 89 e5 81 ec 00 00 00 00",
                    # The wrapper calls setup behind it and app ahead of it.
                    0xed: "e8 ce ff ff ff", 0xf4: "e8 20 00 00 00"}
-    elif page == "cc-types.md":
+    elif page == "cc-locals.md":
+        windows = {0xc8: "10 00 00 00", 0xcc: "8d 45 f8", 0xdb: "89 01",
+                   0xdd: "8d 45 f8 31 d2 8b 00", 0xe7: "8d 45 f8 31 d2 8b 00"}
+    elif page == "cc-loop.md":
+        windows = {0xdd: "8d 45 f8", 0x10c: "0f 84 3a 00 00 00",
+                   0x145: "89 01 e9 91 ff ff ff"}
+    elif page == "cc-functions.md":
+        windows = {0x90: "e8 69 00 00 00", 0xcc: "8d 45 10 31 d2 8b 00 99",
+                   0xd6: "8d 45 10 31 d2 8b 00 99", 0xea: "01 c8 11 da",
+                   0x10a: "b8 15 00 00 00 99 52 50 e8 a9 ff ff ff 81 c4 08 00 00 00"}
+    elif page == "cc-memory.md":
+        windows = {0x148: "b8 01 00 00 00 99 c1 e0 03 99",
+                   0x16f: "05 00 00 00 00 83 d2 00 0f be 00 99",
+                   0x186: "05 04 00 00 00 83 d2 00 8b 00 99"}
+    elif page == "cc-branch.md":
         windows = {0xeb: "0f 84 1f 00 00 00"}
     else:
         return
@@ -115,14 +142,91 @@ def required_cases(cases):
         for kind, pages in (
             ("seed", ["start", "seed", "seed", "reader"] + ["compiler-loop"] * 5),
             ("library", ["library"] * 3 + ["control"] * 4 + ["arena"] * 3),
-            ("compiler", ["load", "cc-input", "cc-types", "cc-expressions", "cc-program", "tinycc"]),
+            ("compiler", ["load", "cc-prep", "cc-expressions", "cc-program", "cc-locals",
+                          "cc-branch", "cc-loop", "cc-functions", "cc-memory", "tinycc"]),
         ) for page in pages
     )
     required["cc-expressions.md", "compiler", "error"] = 1
     seen = Counter((where.split(":")[0], kind, "error" if "error" in expect else "status")
                    for where, kind, _, expect in cases)
-    if required - seen:
-        raise ValueError(f"missing worked examples: {sorted(required - seen)}")
+    if required != seen:
+        raise ValueError(f"missing worked examples: {sorted(required - seen)}, "
+                         f"unexpected examples: {sorted(seen - required)}")
+
+
+def check_step(job, source, runner, expected: int | Refusal):
+    """Feed the published Forth job C on stdin. Only a successful job may emit an ELF."""
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "stage.fth"
+        path.write_bytes(job.encode())
+        compiled = subprocess.run([*runner, "./seed-forth", LIBRARY, path], input=source,
+                                  cwd=SOURCE, capture_output=True, timeout=180)
+        if isinstance(expected, Refusal):
+            got = compiled.returncode, compiled.stdout, compiled.stderr
+            if got != (expected.code, b"", expected.stderr):
+                raise ValueError(f"expected refusal {expected!r} without an image, got "
+                                 f"{got[0]}, {got[1][:32]!r}, {got[2][:128]!r}")
+            return
+        image = compiled.stdout
+        if compiled.returncode or compiled.stderr or not image.startswith(b"\x7fELF"):
+            raise ValueError(f"compiler failed ({compiled.returncode}): "
+                             f"{compiled.stderr[:128]!r}, output starts {image[:32]!r}")
+        program = Path(folder) / "program"
+        program.write_bytes(image)
+        program.chmod(0o700)
+        run([*runner, program], status=expected)
+        return image
+
+
+def check_steps(jobs, examples, images, runner, pool):
+    """Cross-check independently compiled files and the intermediate instruction streams."""
+    cases = {where.split(":")[0]: (body.encode(), int(expect["status"]))
+             for where, kind, body, expect in examples if kind == "compiler" and "status" in expect}
+    literal, _ = cases["load.md"]
+    invalid = Refusal(1, b"")
+    trials = [
+        ("emit", b"", 42), ("digits", b"42", 42), ("digits", b"17", 17), ("digits", b"298", 42),
+        ("digits", b"", invalid), ("digits", b"42;", invalid),
+        ("literal", literal, 42), ("literal", b"int main(void) { return 42 }", invalid),
+        ("literal", literal + b"7", invalid), ("pair", literal, 42),
+        ("math", *cases["cc-expressions.md"]),
+    ]
+    trials.extend(("math", body.encode(), diagnostic(expect))
+                  for _, kind, body, expect in examples if kind == "compiler" and "error" in expect)
+    # Starting with main we must match the *whole* bootstrap output.
+    matches = [("main", "load.md"), ("locals", "cc-locals.md"),
+               ("branch", "cc-branch.md"), ("loop", "cc-loop.md"),
+               ("functions", "cc-functions.md"), ("functions", "cc-memory.md")]
+    trials.extend((step, *cases[page]) for step, page in matches)
+    if {step for step, _, _ in trials} != jobs.keys():
+        raise ValueError("missing compiler step checks")
+    results = {}
+    work = [pool.submit(check_step, jobs[name], source, runner, expected)
+            for name, source, expected in trials]
+    for (name, source, _), future in zip(trials, work):
+        try:
+            results[name, source] = future.result()
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            raise ValueError(f"{name} on {source[:60]!r}: {exc}") from exc
+    first = results["emit", b""]
+    if (len(first) != 98 or first[68:76] != (98).to_bytes(4, "little") * 2 or
+            first[84:] != bytes.fromhex("b8 2a 00 00 00 89 c3 b8 01 00 00 00 cd 80") or
+            not first == results["digits", b"42"] == results["literal", literal]):
+        raise ValueError("expected three identical 98-byte programs")
+    if results["digits", b"17"] != first[:85] + bytes([17]) + first[86:]:
+        raise ValueError("digits must change only offset 85 for 17")
+    if results["digits", b"298"] != first[:86] + b"\x01" + first[87:]:
+        raise ValueError("digits must preserve the second byte of 298")
+    for step, page, size in (("pair", "load.md", 6), ("math", "cc-expressions.md", 64)):
+        length = 84 + size + 9
+        header = first[:68] + length.to_bytes(4, "little") * 2 + first[76:84]
+        expected = header + images[page][0xcc:0xcc + size] + first[-9:]
+        if results[step, cases[page][0]] != expected:
+            raise ValueError(f"{step}: instruction stream or header differs from the worked example")
+    for step, page in matches:
+        if results[step, cases[page][0]] != images[page]:
+            raise ValueError(f"{step}: different executable from tests/cc/job.fth for {page}")
+    print(f"{len(jobs)} compiler steps passed, {len(trials)} runs, {len(matches)} whole-file matches")
 
 
 def main():
@@ -130,22 +234,29 @@ def main():
     parser.add_argument("--static", action="store_true")
     args = parser.parse_args()
     runner = [os.environ["I386_RUNNER"]] if os.environ.get("I386_RUNNER") else []
-    cases = list(examples(fences(published_files())))
+    blocks = list(fences(published_files()))
+    jobs = programs(blocks)
+    cases = list(examples(blocks))
     required_cases(cases)
     if args.static:
-        print(f"{len(cases)} example declarations checked, execution NOT RUN (--static)")
+        print(f"{len(cases)} example declarations and {len(jobs)} compiler steps checked, execution NOT RUN (--static)")
         return
     print("Running examples with", runner[0] if runner else "native i386 execution", flush=True)
     images = {}
-    for where, kind, body, expect in cases:
-        try:
-            image = check_example(where, kind, body, expect, runner)
+    with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
+        work = [pool.submit(check_example, *case, runner) for case in cases]
+        for (where, kind, _, _), future in zip(cases, work):
+            try:
+                image = future.result()
+            except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+                sys.exit(f"{where}: {exc}")
             if image is not None:
                 images[where.split(":")[0]] = image
-        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
-            sys.exit(f"{where}: {exc}")
-        print(f"PASS {where} ({kind})", flush=True)
-    check_pair(images["load.md"], images["cc-program.md"])
+            print(f"PASS {where} ({kind})", flush=True)
+        check_pair(images["load.md"], images["cc-program.md"])
+        if images["cc-prep.md"] != images["load.md"]:
+            raise ValueError("the expanded macro changed the executable")
+        check_steps(jobs, cases, images, runner, pool)
     print(f"{len(cases)} examples passed, return 42 and return 298 differ only at 0xce")
 
 

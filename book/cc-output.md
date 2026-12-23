@@ -1,8 +1,9 @@
 # Six bytes to load 42
 
-`tok-num @` has just put 42 on the Forth stack. How does
-`cc-emit-mov-edx:eax-int` turn that cell into six bytes of
-machine code?
+When we write `50 - 2 * 4`, the processor will need to keep
+more than one number. Before we can save a value, we need
+to decide how much space one value takes. Our `load,` fills
+just `eax`. What if a C value takes eight bytes?
 
 ## Carry a value in two registers
 
@@ -33,10 +34,10 @@ Follow `b8` through three steps.
    to `cc-emit-byte` into the dictionary.
 2. **Compile the C file.** The literal puts `0xb8` on top of 42.
    `cc-emit-byte` takes `0xb8` off the stack and writes it at offset
-   `0xcc` in `cc-out-buf`. Now 42 is on top again. `cc-emit-4le`
+   `0x54` in `cc-out-buf`. Now 42 is on top again. `cc-emit-4le`
    takes it and writes `2a 00 00 00`, least significant byte first.
    The last call to `cc-emit-byte` appends `99`, leaving `cc-out-pos`
-   at `0xd2`.
+   at `0x5a`.
 3. **Run the executable.** The processor reads `b8 2a 00 00 00` as
    “load 42 into `eax`.” The sign bit is zero, so `cdq` clears `edx`.
    The pair holds `00000000:0000002a`.
@@ -56,7 +57,7 @@ give us `ffffffff:80000000`. How does the compiler spot the problem?
   then, ;
 ```
 
-The parser treats a leading minus as a separate operator, so the
+The full parser treats a leading minus as a separate operator, so the
 literal itself is nonnegative. `dup` saves a copy for the load.
 Unsigned division by 2³¹ gives zero exactly when the value fits
 in the range of a signed 32-bit integer. For both `42` and `42LL`,
@@ -67,10 +68,39 @@ two five-byte instructions. The first, `b8 00 00 00 80`, loads
 the low half into `eax`. The second, `ba 00 00 00 00`, loads
 zero into `edx`.
 
-Look again at the [executable for 42](load.md#follow-42-from-text-to-exit-status).
-At offset `0xd2`, just past `b8 2a 00 00 00 99`, there's
-**another `99`**. Who wrote it? Follow `cc-parse-expr` back
-to [its caller](cc-statements.md#who-consumes-the-semicolon).
+## Replace the action of expression
+
+Layer 090 supplies the instruction writers. They use the type
+rules in 060. We'll also load 070 for the name table that the
+expression parser will need. Only the action of `expression`
+changes in our parser.
+
+```forth step=pair
+include cc/060-cc-types.fth
+include cc/070-cc-sym.fth
+include cc/090-cc-emit.fth
+
+: pair,  tk-num take tok-num @ cc-emit-mov-edx:eax-int ;
+' pair, is expression
+```
+
+```forth run=pair
+simple
+```
+
+```sh
+python3 ../tools/steps.py pair > "$work/cc.fth"
+printf '%s\n' 'int main(void) { return 42; }' > "$work/answer.c"
+build < "$work/answer.c"
+od -An -tx1 -j84 -N6 "$work/out"
+```
+
+Expect **99 bytes**, status 42 and `b8 2a 00 00 00 99`.
+The extra byte gives us the high half. Our existing
+`finish-file` already knows how to adjust both sizes.
+
+If 42 and `42LL` use identical loads, how could they ever
+make a difference? [Give the number a type](cc-types.md).
 
 ## Source for the executable format and instructions
 

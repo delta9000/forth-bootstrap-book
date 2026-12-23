@@ -1,15 +1,168 @@
-# Parsing the expression
+# Build an expression parser
 
-After `return`, the Forth word `cc-parse-return` finds `42`. It
-[gives the token back](cc-input.md#give-one-token-back) and calls
-`cc-parse-expr`. The number could stand alone or start an expression
-like `42 + 1`. Either way we can already write the load of 42.
+Try `50 - 2 * 4` in the blank. Our current parser accepts
+the 50, then asks for a semicolon and finds `-`. We need a
+rule for when to stop reading.
+
+What if we read one number, one operator and one more number,
+then immediately combined them? We'd get 48, then 192.
+C gives multiplication higher **precedence**. The right
+operand of the subtraction is the whole product `2 * 4`.
+
+## Start with the smallest piece
+
+Give each rule a Forth word. Calling one rule from another
+as we read the input is the basis of **recursive descent**.
+Later, a parenthesized expression will take us back to the
+first rule inside the parentheses.
+
+A sum asks for products. A product asks for single numbers.
+Each rule must leave the first token it can't use for its caller.
+
+Layer 100 supplies the bootstrap's operator table and the
+words that emit each operation. It also evaluates conditions
+for `#if`. The **preprocessor** uses that directive to decide
+which lines of C to keep. Load layer 040 first so the deferred
+word `cc-pp-eval` exists when layer 100
+installs that evaluator. We're still feeding the lexer directly.
+
+```forth step=math
+include cc/040-cc-prep.fth
+include cc/100-cc-expr.fth
+: atom
+  tk-num take
+  cc-integer-literal-type 0 cc-mark-typed-value
+  tok-num @ cc-emit-mov-edx:eax-int ;
+```
+
+`atom` improves on `pair,` by recording the type before writing
+the load. `cc-mark-typed-value` marks the result as a value and
+takes a type and a descriptor. The descriptor is zero because
+this number has no fields.
+
+## Decide who gets the next token
+
+After a number, `+` would continue the expression. A semicolon ends
+the statement. The expression parser has to read the next token to
+tell which it has. How can it leave the semicolon for the statement
+parser?
+
+One flag is enough. `cc-putback-token` marks the current token as
+pending. The next `cc-next-token-keep` clears the flag and uses the
+token already in the cells.
+
+```forth excerpt=cc/050-cc-lex.fth lines=650-660
+: cc-next-token-keep
+  cc-tok-pending @ if,
+    0 cc-tok-pending !
+  else,
+    cc-next-token
+  then, ;
+
+\ cc-putback-token ( -- )  Mark the current tok-* as still-pending so the
+\ next cc-next-token-keep returns it without advancing.
+: cc-putback-token
+  true cc-tok-pending ! ;
+```
+
+Only one token can wait. Two calls to `cc-putback-token`
+would still leave just the current token pending.
+
+## Build a product
+
+Imagine the input `2 * 4;` with the cursor at 2. `atom` writes
+the first load. The next token might be an operator. The
+bootstrap groups `*`, `/` and `%` at `level-mul`. Given that
+level, `cc-binop?` takes one token and returns the address of its
+row in the operator table, or zero if the token doesn't belong
+to this level. The row tells us which instructions to emit.
+
+```forth step=math
+: product
+  atom
+  begin, level-mul cc-binop? dup while,
+    >r cc-save-left atom r> cc-native-binop-apply
+  repeat, drop cc-putback-token ;
+```
+
+`dup` lets the loop test the address and keep a copy. At `*`,
+`>r` saves the address on Forth's return stack. We must keep
+the left operand too. `cc-save-left` saves its type information
+in Forth and writes instructions to save its value when the C
+program runs. Pause just before reading 4.
+
+| Where | What we saved for `2 * 4` |
+|---|---|
+| Forth return stack | The address of the `*` row above the current return address. |
+| Forth data stack | `0x00020000 0 0 0` for type, record, inner array size and qualifiers. Only the type matters here. |
+| Output buffer | `52 50`, the instructions that will push `edx` and `eax` on the C program's stack. |
+
+We can now read 4. The word `r>` retrieves the
+row and `cc-native-binop-apply` writes the instructions for multiplication.
+
+At `;` we get zero. `drop` removes that zero, and the last word
+gives the semicolon back. If we had seen another `*` the loop
+would have carried on with the product so far.
+
+## Let addition wait
+
+**Your turn.** Write `sum`. Use `level-add` for `+` and `-`.
+Where should it ask for a product? Where should it ask for
+a single number? Finish with `' sum is expression` to install
+your word before running `simple` again.
+
+<details>
+<summary>Hint about each side of the minus sign</summary>
+
+Try `3 * 5 - 2 * 4`. Either side can contain a product.
+Even a lone number is a product with no multiplication signs.
+
+</details>
+
+## Put the two rules together
+
+Compare your definition with this one. Keep one copy in the file.
+
+```forth step=math
+: sum
+  product
+  begin, level-add cc-binop? dup while,
+    >r cc-save-left product r> cc-native-binop-apply
+  repeat, drop cc-putback-token ;
+' sum is expression
+```
+
+Both calls must ask for `product`. The loop combines one
+subtraction at a time. So `50 - 6 - 2` becomes `(50 - 6) - 2`,
+which gives 42. Grouping the last two numbers first would give 46.
+
+```forth run=math
+simple
+```
+
+```sh
+python3 ../tools/steps.py math > "$work/cc.fth"
+printf '%s\n' 'int main(void) { return 50 - 2 * 4; }' | build
+```
+
+Expect 157 bytes and `exit 42`. Our old `result,` still takes
+the final semicolon. How many times can the parsers inspect
+that one token?
 
 ## One number and a semicolon
 
-The parser divides the work by precedence. To read a sum, it first
-asks for a product. To read a product, it needs an operand. Here
-are the first lines of `cc-parse-operand`.
+For `return 42;`, `product` reads the semicolon and puts it
+back. `sum` takes the pending token and puts it back again.
+`result,` takes it one last time. Only the first read moved
+the cursor.
+
+<details>
+<summary>Find these rules in the full parser</summary>
+
+The bootstrap calls the two loops `cc-parse-mul` and
+`cc-parse-add`. Its tighter rule can also handle a minus
+sign, a name or parentheses. Here is how the single-number
+case fits into its innermost rule.
 
 ```forth excerpt=cc/100-cc-expr.fth lines=482-487
 : cc-parse-operand
@@ -52,9 +205,6 @@ two 32-bit registers. For 42, `edx` holds the high half (0) and
 `eax` holds the low half (42). With the value in `edx:eax`,
 `cc-emit-materialize` writes no further bytes.
 
-<details>
-<summary>Trace the calls in the source</summary>
-
 Add `cc-parse-` to each name to find the corresponding Forth word.
 
 ```text
@@ -72,12 +222,16 @@ call to `comma`.
 
 ## Two other ways to make 42
 
+We've seen the product work. Will `math` accept a division
+that gives the same result? The full compiler uses the same
+operator table and makes the same decision.
+
 The seed can divide two 64-bit Forth cells. This compiler can
 generate C integer division only for operands up to 32 bits wide.
 If one operand is a `long long` and the other an `int`, C converts
 the `int` to `long long` before dividing.
 
-Both expressions give 42 in C. Which program can this compiler build?
+Both expressions give 42 in C.
 
 ```c example=compiler status=42
 int main(void) { return 50 - 2 * 4; }
@@ -93,8 +247,8 @@ the parser reads `2`? What must the parser remember about `84LL`?
 <details>
 <summary>Follow the subtraction on the stack</summary>
 
-`cc-parse-add` calls `cc-parse-mul` twice. The first call reads 50
-and gives the `-` back to `cc-parse-add`. The second call reads all
+`sum` calls `product` twice. The first call reads 50
+and gives the `-` back to `sum`. The second call reads all
 of `2 * 4` because `*` belongs to the multiplication level. That's
 how the parser groups the expression as `50 - (2 * 4)`.
 
@@ -130,20 +284,30 @@ the difference.
 <summary>Check the division before trying to run it</summary>
 
 The `LL` suffix gives `84LL` the type `long long`. When it sees
-`/`, `cc-parse-mul` uses `cc-save-left` to keep that type on
+`/`, `product` uses `cc-save-left` to keep that type on
 **the Forth data stack**.
 Parsing `2` overwrites `cc-last-expr-type` with the code for `int`.
 Now `cc-expr-save-types` uses both types to choose `long long`.
 
 The division needs 64 bits. Converting the result to `int` for
 `main` would come too late. `cc-native-binop-emit` refuses the
-operation even for small values. Expect `cc: line 1: error 131`
-on standard error, status 131 and no new executable.
+operation even for small values.
 
 </details>
 
-In our original program the entire expression is one literal.
-Let's [work out the bytes that load it](cc-output.md).
+Try the second program with `math` still in `"$work/cc.fth"`.
+
+```sh
+printf '%s\n' 'int main(void) { return 84LL / 2; }' | build || echo "stopped at $?"
+wc -c < "$work/out"
+```
+
+Expect `cc: line 1: error 131` on standard error, `stopped at 131`
+and a count of zero. The shell opened `"$work/out"` before
+starting Forth. The compiler stopped before it wrote a byte.
+
+Our nine-byte exit sequence ends the process. What if the
+function that calculated 42 had to [return to another function](cc-statements.md)?
 
 ## Source for expressions
 

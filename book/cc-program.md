@@ -148,17 +148,17 @@ the shell. Both runs report 42.
 <summary>Build the variant and compare the files</summary>
 
 Use the same shell as for the [original job](load.md#try-it).
-Prefix both executables with `qemu-i386` if needed.
+The `runner` array still selects native execution or QEMU.
 
 ```sh
 (
   set -eu
   printf '%s\n' 'int main(void) { return 298; }' > "$work/other.c"
-  ./seed-forth forth/010-lib.fth tests/cc/job.fth "$work/other" "$work/other.c"
+  "${runner[@]}" ./seed-forth forth/010-lib.fth tests/cc/job.fth "$work/other" "$work/other.c"
   wc -c < "$work/other"
   od -An -tx1 -j204 -N12 "$work/other"
   status=0
-  "$work/other" || status=$?
+  "${runner[@]}" "$work/other" || status=$?
   printf 'exit %s\n' "$status"
 )
 ```
@@ -181,8 +181,8 @@ status test. The book's check takes a copy of the first file,
 sets the byte at offset `0xce` to `01` and compares all 226 bytes with the
 second file. That catches both a missing change and an extra one.
 
-So far we've changed the number that `main` returns. What happens
-to the call at `0x90` if we [move the whole function](tinycc.md)?
+We've filled in the destination of a call. Now let's use the
+same technique to [make room for a local variable](cc-locals.md).
 
 ## Source for declarations, entry and startup
 

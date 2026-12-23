@@ -17,13 +17,21 @@
 
 # The C compiler
 
-- [Run the compiler](load.md)
-- [From characters to tokens](cc-input.md)
-- [The two types in a return](cc-types.md)
-- [Parsing the expression](cc-expressions.md)
+- [An executable in 98 bytes](cc-first.md)
+- [Read a number](cc-input.md)
+- [Recognize a return statement](cc-return.md)
 - [Six bytes to load 42](cc-output.md)
-- [Finishing the return](cc-statements.md)
+- [Why a number needs a type](cc-types.md)
+- [Build an expression parser](cc-expressions.md)
+- [Give main a caller](cc-statements.md)
+- [Compare the two compilers](load.md)
 - [From main to the shell](cc-program.md)
+- [Where does x keep its value?](cc-locals.md)
+- [How far should we jump?](cc-branch.md)
+- [Come back for another test](cc-loop.md)
+- [How 21 becomes n](cc-functions.md)
+- [Where is the second price?](cc-memory.md)
+- [Put the sources together](cc-prep.md)
 
 # The bootstrap
 

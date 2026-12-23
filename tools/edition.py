@@ -88,7 +88,7 @@ def tangle(blocks, assemble=False):
                     raise ValueError(f"{where}: sector listing differs from GNU as and ld")
             files[SECTOR].append(code)
             continue
-        if key == "example":
+        if key in ("example", "step", "run"):
             continue
         if key == "excerpt" and language == "forth" and name.endswith(".fth"):
             span = re.fullmatch(r"lines=([1-9]\d*)-([1-9]\d*)", " ".join(rest))
