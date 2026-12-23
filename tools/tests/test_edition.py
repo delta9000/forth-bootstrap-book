@@ -122,11 +122,15 @@ class BuildComparison(unittest.TestCase):
     def test_twice_calls_the_dup_in_this_seed(self):
         image = self.seed_image()
         base = int.from_bytes(image[60:64], "little")  # p_vaddr
-        header = bytes(5) + b"\x03dup"  # last link, flags, count, name
-        address = base + image.index(header)
-        xt = address + len(header)
+        entry = bytes(4) + b"\x00\x03dup"  # full link, tag, count, name
+        address = base + image.index(entry) + 4  # address of the tag
+        xt = address + 2 + len("dup")
         reader = (edition.BOOK / "reader.md").read_text()
-        self.assertIn(f"0x{address:08X} + 6 + 3 = 0x{xt:08X}", reader)
+        self.assertIn(f"0x{address:08X} + 2 + 3 = 0x{xt:08X}", reader)
+        store = image.index(b"\x01!") - 1
+        tag = image[store]
+        self.assertEqual(base + store - (tag >> 1), address)
+        self.assertIn(f"0x{base + store:08X} minus {tag >> 1}", reader)
 
         chapter = (edition.BOOK / "compiler-loop.md").read_text()
         target = int(re.search(r"^code address of dup +(0x\w+)", chapter, re.M)[1], 16)
@@ -134,11 +138,19 @@ class BuildComparison(unittest.TestCase):
         self.assertEqual(code[:3], b"\x6a\x00\xe8")
         after = 0x0805A000 + 6 + len("twice") + 7
         self.assertEqual(xt, target)
-        self.assertEqual(after + int.from_bytes(code[3:], "little", signed=True), xt)
+        displacement = int.from_bytes(code[3:], "little", signed=True)
+        self.assertEqual(after + displacement, xt)
+        self.assertIn(f"{displacement} = 0x{displacement & 0xffffffff:08X}", chapter)
+
+        semicolon = image.index(b"\x01;") - 1
+        tag = image[semicolon]
+        self.assertEqual(tag & 1, 1)
+        self.assertEqual(semicolon - (tag >> 1), image.index(b"\x05state") - 1)
+        self.assertIn(f"{tag} = 2 × {tag >> 1} + {tag & 1}", chapter)
 
     def test_original_find_byte_before_the_library_redirect(self):
         image = self.seed_image()
-        marker = b"\x00\x04find"  # flags and counted name
+        marker = b"\x04find"  # counted name
         first = image[image.index(marker) + len(marker)]
         arena = (edition.BOOK / "arena.md").read_text()
         self.assertIn(f"status becomes {first} (hex `{first:02X}`)", arena)

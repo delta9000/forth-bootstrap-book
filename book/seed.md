@@ -45,7 +45,7 @@ through 15. On the right, `TOS` means top of stack and
 `mov destination, source` copies into the destination.
 
 ```hex0 chunk=seed-dpush
-;; ----- dpush @ 0x150  push TOS onto the data stack in memory
+;; ----- dpush @ 0x14C  push TOS onto the data stack in memory
 ;; edx:eax keeps its value, so this is all of dup; and after it a routine
 ;; loads a new TOS into edx:eax.  A compiled literal calls it too.
 83 EE 08                    ; sub esi, 8
@@ -67,49 +67,47 @@ saved bytes have no meaning. The seed never checks stack bounds.
 ;; ===== The dictionary =====
 ;; 21 headers, each followed by its word's code, chained in file order.
 
-;; --- dup @ 0x159 --- header
 00 00 00 00                 ; link  = 0 (end of chain)
-00                          ; flags = 0
+
+;; --- dup @ 0x159 --- header
+00                          ; tag   = 0 (full link)
 03                          ; nlen  = 3
 64 75 70                    ; name  = "dup"
-;; ----- dup @ 0x162  ( a -- a a )
-E8 E9 FF FF FF              ; call dpush (rel32 = 0x150 - 0x167)
-EB 6C                       ; jmp drop.return (rel8 = 0x1D5 - 0x169)
+;; ----- dup @ 0x15E  ( a -- a a )
+E8 E9 FF FF FF              ; call dpush (rel32 = 0x14C - 0x163)
+EB 50                       ; jmp drop.return (rel8 = 0x1B5 - 0x165)
 
-;; --- ! @ 0x169 --- header
-59 81 04 08                 ; link  = 0x08048159 (dup)
-00                          ; flags = 0
+;; --- ! @ 0x165 --- header
+18                          ; tag   = 24 (12 back to dup)
 01                          ; nlen  = 1
 21                          ; name  = "!"
-;; ----- store @ 0x170  ( v addr -- )  store the cell v at addr
+;; ----- store @ 0x168  ( v addr -- )  store the cell v at addr
 ;; esi points at v on the data stack: two movsd copy its 8 bytes to
 ;; [edi] and step esi past it, which pops it.
 97                          ; xchg eax, edi                 ; edi = addr
 A5                          ; movsd                         ; the low half
 A5                          ; movsd                         ; the high half
-EB 5C                       ; jmp drop (rel8 = 0x1D1 - 0x175) ; the item under v becomes TOS
+EB 44                       ; jmp drop (rel8 = 0x1B1 - 0x16D) ; the item under v becomes TOS
 
-;; --- c! @ 0x175 --- header
-69 81 04 08                 ; link  = 0x08048169 (!)
-00                          ; flags = 0
+;; --- c! @ 0x16D --- header
+10                          ; tag   = 16 (8 back to !)
 02                          ; nlen  = 2
 63 21                       ; name  = "c!"
-;; ----- cstore @ 0x17D  ( b addr -- )  store the lowest byte of b at addr
+;; ----- cstore @ 0x171  ( b addr -- )  store the lowest byte of b at addr
 97                          ; xchg eax, edi                 ; edi = addr
 AD                          ; lodsd                         ; pop b's low half
 AA                          ; stosb                         ; store its lowest byte, one byte only
 AD                          ; lodsd                         ; pop b's high half, unused
-EB 4E                       ; jmp drop (rel8 = 0x1D1 - 0x183) ; the item under b becomes TOS
+EB 3A                       ; jmp drop (rel8 = 0x1B1 - 0x177) ; the item under b becomes TOS
 
-;; --- swap @ 0x183 --- header
-75 81 04 08                 ; link  = 0x08048175 (c!)
-00                          ; flags = 0
+;; --- swap @ 0x177 --- header
+14                          ; tag   = 20 (10 back to c!)
 04                          ; nlen  = 4
 73 77 61 70                 ; name  = "swap"
-;; ----- swap @ 0x18D  ( a b -- b a )
+;; ----- swap @ 0x17D  ( a b -- b a )
 87 06                       ; xchg eax, [esi]
 87 56 04                    ; xchg edx, [esi+4]
-EB 41                       ; jmp drop.return (rel8 = 0x1D5 - 0x194)
+EB 31                       ; jmp drop.return (rel8 = 0x1B5 - 0x184)
 
 ```
 
@@ -119,12 +117,11 @@ of `drop`. The word `+` writes 42 into the second cell. It jumps to
 the **start** of `drop` to load that cell before returning.
 
 ```hex0 chunk=seed-drop
-;; --- drop @ 0x1C7 --- header
-B9 81 04 08                 ; link  = 0x080481B9 (@)
-00                          ; flags = 0
+;; --- drop @ 0x1AB --- header
+14                          ; tag   = 20 (10 back to @)
 04                          ; nlen  = 4
 64 72 6F 70                 ; name  = "drop"
-;; ----- drop @ 0x1D1  ( a -- )
+;; ----- drop @ 0x1B1  ( a -- )
 ;; The second item becomes TOS.  esi points at it, so lodsd pops it half
 ;; by half.  !, c!, >r and : end by jumping here.  Words that already
 ;; have their result can jump straight to the return.
@@ -166,30 +163,30 @@ Dividing by 2³² brought the high half down where the shell can see it.
 <summary>Source for arithmetic and bit operations</summary>
 
 Addition and multiplication keep the low 64 bits. Division requires
-a nonzero divisor. The test above takes the `.wide` path in `slash`,
-which computes one quotient bit per step. Try the subtraction. If
-it needs a borrow, the divisor was too large. Restore the remainder
-and leave a zero bit in the quotient. Otherwise keep the difference
-and a one bit. The `inc` instruction leaves the borrow flag alone,
-so the branch can still test it.
+a nonzero divisor. The same loop handles every size of divisor.
+
+Think of long division in binary. Bring down the next bit of the
+dividend, doubling the remainder and adding that bit. Can we subtract
+the divisor? If so, keep the difference and write a 1. If the
+subtraction borrows, add the divisor back and write a 0. The shift
+that brought down the bit left a space for the answer. After 64
+shifts the quotient occupies the dividend's old cell.
 
 ```hex0 chunk=seed-arithmetic
-;; --- + @ 0x1D8 --- header
-C7 81 04 08                 ; link  = 0x080481C7 (drop)
-00                          ; flags = 0
+;; --- + @ 0x1B8 --- header
+1A                          ; tag   = 26 (13 back to drop)
 01                          ; nlen  = 1
 2B                          ; name  = "+"
-;; ----- plus @ 0x1DF  ( a b -- a+b )  modulo 2^64
+;; ----- plus @ 0x1BB  ( a b -- a+b )  modulo 2^64
 01 06                       ; add [esi], eax                ; put the result in the second cell
 11 56 04                    ; adc [esi+4], edx              ; carry from the low halves
-EB EB                       ; jmp drop (rel8 = 0x1D1 - 0x1E6)   ; load the sum and pop the cell
+EB EF                       ; jmp drop (rel8 = 0x1B1 - 0x1C2)   ; load the sum and pop the cell
 
-;; --- * @ 0x1E6 --- header
-D8 81 04 08                 ; link  = 0x080481D8 (+)
-00                          ; flags = 0
+;; --- * @ 0x1C2 --- header
+14                          ; tag   = 20 (10 back to +)
 01                          ; nlen  = 1
 2A                          ; name  = "*"
-;; ----- star @ 0x1ED  ( a b -- a*b )  the low 64 bits of the product
+;; ----- star @ 0x1C5  ( a b -- a*b )  the low 64 bits of the product
 ;; With a = aH:aL in memory and b = bH:bL in edx:eax, the low half of the
 ;; result is the low word of aL*bL, and the high half is the high word of
 ;; aL*bL plus the low words of aL*bH and aH*bL.  aH*bH lies above bit 64.
@@ -203,80 +200,58 @@ AD                          ; lodsd                         ; eax = aH
 91                          ; xchg eax, ecx                 ; save the sum and recover bL
 F7 E3                       ; mul ebx                       ; edx:eax = bL * aL
 01 CA                       ; add edx, ecx                  ; include the cross products in the high half
-EB D5                       ; jmp drop.return (rel8 = 0x1D5 - 0x200)
+EB DD                       ; jmp drop.return (rel8 = 0x1B5 - 0x1D8)
 
-;; --- / @ 0x200 --- header
-E6 81 04 08                 ; link  = 0x080481E6 (*)
-00                          ; flags = 0
+;; --- / @ 0x1D8 --- header
+2C                          ; tag   = 44 (22 back to *)
 01                          ; nlen  = 1
 2F                          ; name  = "/"
-;; ----- slash @ 0x207  ( a b -- q )  unsigned 64-bit a / b, truncated
-;; The dividend a = aH:aL is in memory and the divisor b in edx:eax.
-;; Dividing by 0 faults in the div instruction below.
-;;
-;; A divisor below 2^32 is the common case, and two div instructions do
-;; it, as in long division with 32-bit digits: aH / b gives the quotient's
-;; high half, and its remainder is the high part of the second dividend.
-91                          ; xchg eax, ecx                 ; edx:ecx = divisor
-AD                          ; lodsd
-93                          ; xchg eax, ebx                 ; ebx = aL
-AD                          ; lodsd                         ; eax = aH
-85 D2                       ; test edx, edx
-75 09                       ; jnz .wide (rel8 = 0x218 - 0x20F)  ; the divisor is at least 2^32
-F7 F1                       ; div ecx                       ; eax = high quotient, edx = remainder
-93                          ; xchg eax, ebx                 ; save high quotient and recover aL
-F7 F1                       ; div ecx                       ; remainder:aL divided by b
-89 DA                       ; mov edx, ebx                  ; edx:eax = quotient
-EB BD                       ; jmp drop.return (rel8 = 0x1D5 - 0x218)
-;; .wide:
-;; The high half aH is smaller than the divisor. Start the remainder
-;; there. Bring in the 32 bits of aL from the top of eax, one per step.
-;; The quotient fits in 32 bits and enters eax at the bottom.
-93                          ; xchg eax, ebx                 ; eax = aL, ebx = aH
-31 FF                       ; xor edi, edi                  ; edi:ebx = remainder
-6A 20                       ; push 32
-5D                          ; pop ebp
+;; ----- slash @ 0x1DB  ( a b -- q )  unsigned 64-bit a / b, truncated
+;; Move one bit at a time from the dividend into the remainder.
+;; Each shift frees a low bit in the dividend for the next quotient bit.
+;; The remainder before subtraction fits in 64 bits: it cannot exceed
+;; the prefix of the dividend read so far.  The divisor stays in edx:eax.
+31 DB                       ; xor ebx, ebx
+31 FF                       ; xor edi, edi                  ; remainder edi:ebx = 0
+6A 40                       ; push 64
+59                          ; pop ecx
 ;; .step:
-01 C0                       ; add eax, eax                  ; next bit into carry, low bit now zero
-11 DB                       ; adc ebx, ebx                  ; shift the bit into the remainder
-11 FF                       ; adc edi, edi
-;; After k shifts we have read 32+k bits. Even before subtraction the
-;; remainder cannot exceed that prefix of the dividend, so it fits.
-29 CB                       ; sub ebx, ecx                  ; try subtracting the divisor
-19 D7                       ; sbb edi, edx
-40                          ; inc eax                       ; set quotient bit to 1 without changing carry
-73 05                       ; jnc .keep (rel8 = 0x230 - 0x22B)  ; no borrow: the divisor fit
-48                          ; dec eax                       ; borrow: undo the bit and the subtraction
-01 CB                       ; add ebx, ecx
-11 D7                       ; adc edi, edx
+D1 26                       ; shl dword [esi], 1
+D1 56 04                    ; rcl dword [esi+4], 1          ; carry = next dividend bit
+11 DB                       ; adc ebx, ebx
+11 FF                       ; adc edi, edi                  ; remainder = 2 * remainder + bit
+29 C3                       ; sub ebx, eax
+19 D7                       ; sbb edi, edx                  ; try subtracting the divisor
+73 06                       ; jnc .fits (rel8 = 0x1F7 - 0x1F1)
+01 C3                       ; add ebx, eax                  ; borrowed: restore the remainder
+11 D7                       ; adc edi, edx                  ; and leave the quotient bit zero
+EB 02                       ; jmp .keep (rel8 = 0x1F9 - 0x1F7)
+;; .fits:
+FF 06                       ; inc dword [esi]               ; set the vacant bit to one
 ;; .keep:
-4D                          ; dec ebp
-75 EB                       ; jnz .step (rel8 = 0x21E - 0x233)
-31 D2                       ; xor edx, edx                  ; the quotient's high half is 0
-EB 9E                       ; jmp drop.return (rel8 = 0x1D5 - 0x237)
+E2 E7                       ; loop .step (rel8 = 0x1E2 - 0x1FB)
+EB B4                       ; jmp drop (rel8 = 0x1B1 - 0x1FD)   ; discard the divisor, pop the quotient
 
-;; --- nand @ 0x237 --- header
-00 82 04 08                 ; link  = 0x08048200 (/)
-00                          ; flags = 0
+;; --- nand @ 0x1FD --- header
+4A                          ; tag   = 74 (37 back to /)
 04                          ; nlen  = 4
 6E 61 6E 64                 ; name  = "nand"
-;; ----- nand @ 0x241  ( a b -- ~(a&b) )
+;; ----- nand @ 0x203  ( a b -- ~(a&b) )
 21 06                       ; and [esi], eax
 21 56 04                    ; and [esi+4], edx
 F7 16                       ; not dword [esi]
 F7 56 04                    ; not dword [esi+4]
-EB 84                       ; jmp drop (rel8 = 0x1D1 - 0x24D)   ; load the result as in +
+EB A2                       ; jmp drop (rel8 = 0x1B1 - 0x20F)   ; load the result as in +
 
-;; --- 0= @ 0x24D --- header
-37 82 04 08                 ; link  = 0x08048237 (nand)
-00                          ; flags = 0
+;; --- 0= @ 0x20F --- header
+24                          ; tag   = 36 (18 back to nand)
 02                          ; nlen  = 2
 30 3D                       ; name  = "0="
-;; ----- zero_equal @ 0x255  ( n -- f )  all 64 bits set if n is 0, else 0
+;; ----- zero_equal @ 0x213  ( n -- f )  all 64 bits set if n is 0, else 0
 09 D0                       ; or eax, edx                   ; 0 only if both halves are 0
 83 F8 01                    ; cmp eax, 1                    ; borrows only from 0
 19 C0                       ; sbb eax, eax                  ; eax = -1 after a borrow, else 0
-EB 0B                       ; jmp cfetch.extend (rel8 = 0x269 - 0x25E)
+EB 07                       ; jmp cfetch.extend (rel8 = 0x223 - 0x21C)
 
 ```
 
@@ -328,12 +303,11 @@ our word's final `ret 4` tries to run code at address 21.
 <summary>Source for the return stack and fetching cells and bytes</summary>
 
 ```hex0 chunk=seed-return
-;; --- >r @ 0x194 --- header
-83 81 04 08                 ; link  = 0x08048183 (swap)
-00                          ; flags = 0
+;; --- >r @ 0x184 --- header
+1A                          ; tag   = 26 (13 back to swap)
 02                          ; nlen  = 2
 3E 72                       ; name  = ">r"
-;; ----- to_r @ 0x19C  ( n -- ; R: -- n )  move n to the return stack
+;; ----- to_r @ 0x188  ( n -- ; R: -- n )  move n to the return stack
 ;; n goes underneath this word's own return cell, so that the caller finds
 ;; n on top of the return stack afterwards.
 5B                          ; pop ebx                       ; the return address
@@ -342,43 +316,40 @@ our word's final `ret 4` tries to run code at address 21.
 50                          ; push eax                      ;   so the low half is at the lower address
 51                          ; push ecx                      ; the return cell again
 53                          ; push ebx
-EB 2D                       ; jmp drop (rel8 = 0x1D1 - 0x1A4) ; finish popping n
+EB 21                       ; jmp drop (rel8 = 0x1B1 - 0x190) ; finish popping n
 
-;; --- r> @ 0x1A4 --- header
-94 81 04 08                 ; link  = 0x08048194 (>r)
-00                          ; flags = 0
+;; --- r> @ 0x190 --- header
+18                          ; tag   = 24 (12 back to >r)
 02                          ; nlen  = 2
 72 3E                       ; name  = "r>"
-;; ----- r_from @ 0x1AC  ( -- n ; R: n -- )  take n back from the return stack
+;; ----- r_from @ 0x194  ( -- n ; R: n -- )  take n back from the return stack
 ;; n is the cell underneath this word's own return cell.
-E8 9F FF FF FF              ; call dpush (rel32 = 0x150 - 0x1B1)
+E8 B3 FF FF FF              ; call dpush (rel32 = 0x14C - 0x199)
 5B                          ; pop ebx                       ; the return address
 59                          ; pop ecx                       ; and its high half, 0
 58                          ; pop eax                       ; n's low half
 5A                          ; pop edx                       ; n's high half
 51                          ; push ecx                      ; the return cell again
 53                          ; push ebx
-EB 1C                       ; jmp drop.return (rel8 = 0x1D5 - 0x1B9)
+EB 14                       ; jmp drop.return (rel8 = 0x1B5 - 0x1A1)
 
-;; --- @ @ 0x1B9 --- header
-A4 81 04 08                 ; link  = 0x080481A4 (r>)
-00                          ; flags = 0
+;; --- @ @ 0x1A1 --- header
+22                          ; tag   = 34 (17 back to r>)
 01                          ; nlen  = 1
 40                          ; name  = "@"
-;; ----- fetch @ 0x1C0  ( addr -- v )  the cell at addr
+;; ----- fetch @ 0x1A4  ( addr -- v )  the cell at addr
 8B 50 04                    ; mov edx, [eax+4]              ; the high half first: eax is the address
 8B 00                       ; mov eax, [eax]
-EB 0E                       ; jmp drop.return (rel8 = 0x1D5 - 0x1C7)
+EB 0A                       ; jmp drop.return (rel8 = 0x1B5 - 0x1AB)
 
 ```
 
 ```hex0 chunk=seed-byte
-;; --- c@ @ 0x25E --- header
-4D 82 04 08                 ; link  = 0x0804824D (0=)
-00                          ; flags = 0
+;; --- c@ @ 0x21C --- header
+1A                          ; tag   = 26 (13 back to 0=)
 02                          ; nlen  = 2
 63 40                       ; name  = "c@"
-;; ----- cfetch @ 0x266  ( addr -- b )  the byte at addr, zero-extended
+;; ----- cfetch @ 0x220  ( addr -- b )  the byte at addr, zero-extended
 0F B6 00                    ; movzx eax, byte [eax]         ; reads one byte only
 ;; .extend:
 99                          ; cdq                           ; sign-extend eax into edx:eax
@@ -392,8 +363,9 @@ C2 04 00                    ; ret 4
 
 The kernel loads the seed at `0x08048000` (`0x` means hexadecimal).
 Add a byte's offset from the start of the file to get its address.
-The seed's 950 bytes include 84 for the executable headers, 183
-for the dictionary headers and 683 for instructions.
+The seed's 854 bytes include 84 for the executable headers and 667
+for instructions. The other 103 bytes let the seed look up its 21
+words by name. We'll [follow one search](reader.md#follow-the-links).
 
 The kernel supplies `esp`. The seed sets `esi` to `0x08059000` with
 64 KiB below it for the data stack.
@@ -440,7 +412,7 @@ headers immediately.
 00 00 00 00                 ; p_offset = 0
 00 80 04 08                 ; p_vaddr = 0x08048000
 00 80 04 08                 ; p_paddr = 0x08048000
-B6 03 00 00                 ; p_filesz = 950 (the whole file)
+56 03 00 00                 ; p_filesz = 854 (the whole file)
 00 00 00 02                 ; p_memsz = 0x02000000 (32 MiB: the file, the data stack, the sysvar page and the dictionary)
 07 00 00 00                 ; p_flags = R|W|X
 00 10 00 00                 ; p_align = 0x1000
@@ -484,8 +456,8 @@ CD 80                       ; int 0x80
 59                          ; pop ecx                       ; argc
 89 25 28 90 05 08           ; mov [ARGV], esp               ; esp now points at the argv[0] slot
 51                          ; push ecx                      ; put the argument block back
-83 F9 02                    ; cmp ecx, 2
-72 5E                       ; jb interpret.no_file (rel8 = 0xD3 - 0x75) ; no FILE argument
+49                          ; dec ecx                       ; number of arguments after argv[0]
+7E 5D                       ; jle interpret.no_file (rel8 = 0xD0 - 0x73) ; no FILE argument
 8B 5C 24 08                 ; mov ebx, [esp+8]              ; argv[1]: the path
 31 C9                       ; xor ecx, ecx                  ; flags 0: read only
 6A 05                       ; push 5
@@ -493,9 +465,9 @@ CD 80                       ; int 0x80
 99                          ; cdq                           ; edx = 0: mode
 CD 80                       ; int 0x80
 85 C0                       ; test eax, eax
-78 4E                       ; js interpret.no_file (rel8 = 0xD3 - 0x85) ; negative: Linux's errno, builder-hex0's -1
+78 4D                       ; js interpret.no_file (rel8 = 0xD0 - 0x83) ; negative: Linux's errno, builder-hex0's -1
 BE 00 90 05 08              ; mov esi, STATE                ; the data stack is empty
-C7 46 08 83 83 04 08        ; mov dword [esi+8], 0x08048383 (: header) ; LATEST
+C7 46 08 26 83 04 08        ; mov dword [esi+8], 0x08048326 (: header) ; LATEST
 89 46 20                    ; mov [esi+32], eax             ; INPUT = the descriptor key reads
 C7 46 10 00 A0 05 08        ; mov dword [esi+16], 0x0805A000 ; initial HERE
 ;; and into the outer loop.
@@ -609,12 +581,15 @@ including comments and blank lines.
 ;;
 ;; ===== A dictionary header =====
 ;;
-;;   link   4 bytes: an i386 pointer to the previous header; 0 ends the chain
-;;   flags  1 byte: bit 0 is IMMEDIATE
+;;   tag    1 byte: twice the distance back to the previous header,
+;;          plus 1 for an IMMEDIATE word
 ;;   nlen   1 byte: the length of the name
 ;;   name   nlen bytes
-;; and the word's code follows at once, so its execution token (xt) is the
-;; header's address + 6 + nlen.  Each link is an i386 pointer.
+;; The code starts at header + 2 + nlen.  This is the execution token (xt).
+;; A distance of zero selects a full link: the four bytes just BEFORE
+;; the tag hold the previous header's address.  The oldest word, dup,
+;; has a full link of zero.  Colon always writes a full link, so new
+;; definitions can be any distance apart.
 
 ```
 

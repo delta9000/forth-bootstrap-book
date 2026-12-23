@@ -231,8 +231,8 @@ writes a call for later.
 \ These let Forth code build variables and arbitrary data structures
 \ without escaping back into 000-seed.hex0.  Like constant, create calls
 \ the seed's `:` primitive to tokenize the next input word and build a
-\ dictionary header (link, flags=0, name-len, name bytes), lays down the
-\ 21-byte push body, and resets STATE=0 (since `:` left it at 1).
+\ dictionary header (four-byte link, zero tag, name length, name).
+\ It lays down the 21-byte push body and resets STATE to 0.
 
 \ create ( "name" -- )  Define name as a word that pushes the address of
 \ the data area immediately following its body.  Caller fills the data
@@ -386,9 +386,8 @@ variable np-base
 immediate
 
 \ found-immediate? ( -- f )  the IMMEDIATE bit of the entry find just hit.
-\ find leaves that entry in the sysvar cell after HERE's (LAST_FOUND); its
-\ flags byte is at entry + 4.
-: found-immediate?  latest 16 + @ 4 + c@ 1 and ;
+\ find leaves the tag address in LAST_FOUND, the cell after HERE.
+: found-immediate?  latest 16 + @ c@ 1 and ;
 
 \ interpret ( -- )  The loop.  execute stays in this word's own body: a word
 \ run from a helper that returned would find the helper's return address

@@ -1,7 +1,7 @@
 [book]
 title = "forth-bootstrap"
 authors = ["Ben Sandbrook"]
-description = "From a 950-byte i386 Forth to TinyCC 0.9.26"
+description = "From an 854-byte i386 Forth to TinyCC 0.9.26"
 src = "book"
 language = "en"
 

@@ -274,7 +274,7 @@ are `00 00 00`.
 : 2^63  9223372036854775808 ;
 
 \ 0< ( n -- f )  -1 if n is signed-negative (bit 63 set), else 0.
-\ Strategy: the seed's `/` is unsigned (DIV instruction).  A value with
+\ The seed's `/` divides unsigned values.  A value with
 \ bit 63 set, divided by 2^63, yields exactly 1; any non-negative value
 \ yields 0.  Then `0= 0=` canonicalises (1 -> -1, 0 -> 0).
 : 0<  2^63 / 0= 0= ;
@@ -329,9 +329,10 @@ To save the previous top of stack, the seed spends five bytes
 calling `dpush`. The library writes its first three instructions
 directly into `half`. One subtraction and two stores take eight bytes.
 
-| Byte offsets from the new header | Contents |
+| Offsets from `here` before `constant` | Contents |
 |---|---|
-| 0–5 | Link, flags and name length |
+| 0–3 | Full link to the previous header |
+| 4–5 | Zero tag and name length 4 |
 | 6–9 | The four bytes of `half` |
 | 10–17 | Make room for a cell and save the previous top |
 | 18–22 | `B8 15 00 00 00` loads the low half of 21 into `eax` |
@@ -342,15 +343,11 @@ directly into `half`. One subtraction and two stores take eight bytes.
 <summary>Source for immediate words, constants, calls and characters</summary>
 
 ```forth file=forth/010-lib.fth
-\ ===== immediate flag toggle =====
-\ immediate ( -- )  Set the IMMEDIATE bit in the flags byte of the most-recent
-\ dict entry.  An immediate word executes at compile time even when STATE=1
-\ (inside : ... ;).  Mirrors the manual `01` flags byte on `;` in 000-seed.hex0.
-\
-\ Layout reminder: a dict entry is  link(4) flags(1) name-len(1) name(N) body.
-\ The library defines latest as state 8 +. The cell there points to
-\ the newest header. Its flags byte follows the four-byte link.
-: immediate  latest @ 4 + 1 swap c! ;
+\ ===== Immediate words =====
+\ immediate ( -- )  Make the newest word execute even when compiling.
+\ LATEST points to the tag byte.  Set bit 0, preserving the distance to
+\ the previous header in the upper seven bits.
+: immediate  latest @ dup c@ 1 or swap c! ;
 
 \ ===== the push body: constant (and create / variable, further below) =====
 \ constant is defined early so branch-xt/0branch-xt can use it: the

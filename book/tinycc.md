@@ -345,7 +345,7 @@ the reference for each check?
 - The guest also sends back `/seed-forth`. The host compares it
   with the [seed we assembled at the start](start.md#try-the-first-file).
   That checks whether two different hex0 assemblers turned the
-  same text into the same 950 bytes.
+  same text into the same 854 bytes.
 
 Suppose `tcc-boot1` already has the digest of the final `tcc`,
 and the final `tcc` still matches. Does the check pass?
@@ -431,7 +431,7 @@ The seed loads and runs those definitions in the same process.
 
 </details>
 
-We began by asking a 950-byte seed to add 21 and 21. That same
+We began by asking an 854-byte seed to add 21 and 21. That same
 seed ran the Forth words that wrote the instructions for
 `return 42;` and built our first TinyCC. Two builds later, the
 digest of our `tcc-boot1` matches the one live-bootstrap published.

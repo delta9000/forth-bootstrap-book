@@ -2,8 +2,8 @@
 
 How do you build a C compiler on a machine that has none?
 
-Start with a **seed** small enough to write by hand. Ours is a
-950-byte program for i386, the 32-bit x86 architecture. That count
+Start with a **seed** small enough to write by hand. Ours is an
+854-byte program for i386, the 32-bit x86 architecture. That count
 includes the executable headers. The seed knows 21 Forth operations,
 called **words**. Here's a complete file it can run.
 
@@ -33,7 +33,7 @@ Follow the steps from the top of the table. At each step, ask
 | What runs | What it gives us |
 |---|---|
 | [Boot sector](tinycc.md#what-starts-the-machine) | These 512 bytes assemble the rest of the builder-hex0 kernel from hexadecimal text. |
-| Kernel assembler | The 950-byte Forth seed. |
+| Kernel assembler | The 854-byte Forth seed. |
 | [Forth seed](compiler-loop.md) | Machine code for new Forth words. Each new word can help define the next. |
 | [Forth library](library.md) | Words that read files, choose between instructions and reserve memory. |
 | [C compiler written in Forth](load.md) | A command runner, the tools to prepare the C sources and the first working TinyCC. |
@@ -67,7 +67,7 @@ bytes they describe.
 sha256sum -c tests/pins/seed.sha256
 ```
 
-Look for `950 bytes` and `seed-forth: OK`. The first reports the size.
+Look for `854 bytes` and `seed-forth: OK`. The first reports the size.
 The second compares the file's SHA-256 digest with the recorded one.
 Even a single wrong byte can leave the size unchanged.
 
