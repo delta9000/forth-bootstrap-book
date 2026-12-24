@@ -30,21 +30,14 @@ place in the frame of `main`.
 
 ## Read a whole block
 
-Our last `main,` expected `return` immediately after the opening
-brace. Let's use `cc-parse-compound` to read a whole block.
-Its loop calls `cc-parse-stmt-fwd` for each item.
-We already know how to give a deferred word a new action.
-This time we'll change two of them.
+Our `main,` expected `return` just after `{`. Now the first
+token there is `int`. Keep `compile-file` and `open-main`.
+Give `program` a new action, `framed-main`, that can reserve
+space for locals and call `cc-parse-compound` to read the block.
 
-1. `compile-file` will call `framed-main` through `program`.
-   That gives us a place to reserve space for locals.
-2. Inside `cc-parse-compound`, `cc-parse-stmt-fwd` will call
-   `basic`. It can recognize a declaration as well as a return.
-
-For `x + x` we need a parser that accepts names. Our `sum`
-could only start a product with a number. By calling the
-bootstrap's `cc-parse-return` we get its `cc-parse-expr` too,
-including the rule for a name.
+The block reader calls a deferred word, `cc-parse-stmt-fwd`,
+for each item. We'll give it an action of our own, `basic`.
+Look for the two lines with `is` below.
 
 If you're typing along, remove the final `compile-file` before
 adding these definitions.
@@ -85,6 +78,26 @@ first token, here `int` and then `return`. The loop consumes
 the closing brace itself. That leaves just the end of input
 for `tk-eof take`.
 
+## Who reads the sum?
+
+Try our old `int main(void) { return 42; }` on paper.
+Even a single number goes through the sum rule.
+
+<div class="parser-routes">
+
+| Question | `build main` | `build locals` |
+|---|---|---|
+| What does `program` call? | `main,` | `framed-main` |
+| Who takes `return`? | `result,` inside `return,` | `basic` inside the block |
+| Who parses `42`? | `expression` calls `sum` | `cc-parse-return` calls `cc-parse-expr` |
+
+</div>
+
+Our `sum` is still in the dictionary. The new route goes
+through `cc-parse-expr` to the bootstrap's
+own [sum and product loops](cc-expressions.md#one-number-and-a-semicolon),
+`cc-parse-add` and `cc-parse-mul`. How do they get a value for `x`?
+
 ## Give x a slot
 
 When `cc-native-local-declaration` reads `x`, the slot count
@@ -92,6 +105,19 @@ is zero. A four-byte `int` fits in one eight-byte slot.
 So `cc-ninstall-symbol` records `x` as a local of type `int`
 in slot 0. We can look up that entry by name in the compiler's
 **symbol table**.
+
+Now go back to `return x + x;`. Our `atom` would demand a
+number at the first `x`. Here's the extra choice in the
+bootstrap's `cc-parse-operand`.
+
+```forth excerpt=cc/100-cc-expr.fth lines=498-498
+  tok-kind @ tk-ident = if, cc-parse-ident          exit, then,
+```
+
+`cc-parse-ident` looks up `x` with `cc-sym-find` and peeks
+at the next token to check for a call. It sees `+`, gives it
+back and calls `cc-parse-local-ref` to emit a load from slot 0.
+The second `x` takes the same path and gives back the semicolon.
 
 When `main` runs, the prologue sets the frame pointer `ebp`
 to a fixed address. The stack pointer `esp` moves as we push
@@ -140,6 +166,19 @@ In each case `8b 00` reads four bytes at the address in
 `eax`, replacing that address with 21. Saving the first
 operand moves `esp`. Since `ebp` stays put, the second read
 still works. The program exits with 42.
+
+On paper, keep the declaration and change the return to
+`return 21 + 21;`. Which parser gets the sum? How many
+copies of `8d 45 f8` remain?
+
+<details>
+<summary>Check the parser and the bytes</summary>
+
+`basic` still calls `cc-parse-return`, so `cc-parse-expr`
+gets the sum. Both operands are numbers now. Only the store
+that initializes `x` needs its address, so one copy remains.
+
+</details>
 
 ## Change one copy
 

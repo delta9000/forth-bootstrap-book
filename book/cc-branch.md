@@ -53,10 +53,13 @@ length and bytes. The inner declaration matches first.
 
 ## Skip one statement
 
-Our `basic` stops at `if`. It can already compile the statements
-inside the braces. For zero, we need a jump that lands on the
-outer `return`. How far away is it? Let's have the compiler
-write the inner block once and count the bytes.
+Our `basic` stops at `if`. Keep [`framed-main` and the block reader](cc-locals.md#read-a-whole-block),
+but set `cc-parse-stmt-fwd` to `choose-stmt`. It takes care of
+`if` and gives everything else back to `basic`.
+
+For zero, we need a jump that lands on the outer `return`.
+How far away is it? Let's write the inner block once and count
+the bytes.
 
 Our first word, `skip-if-zero`, compiles the condition in
 parentheses and leaves room in the jump for the count.

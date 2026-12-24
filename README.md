@@ -1,6 +1,7 @@
 # Forth bootstrap
 
 [Start reading](book/start.md) · [Map of the bootstrap](book/start.md#the-whole-bootstrap-on-one-page) ·
+[Forth word reference](book/words.md) ·
 [Build the C compiler](book/cc-first.md) ·
 [Follow 42 through the compiler](book/load.md#follow-42-from-text-to-exit-status) ·
 [Compare the two builds](book/tinycc.md#compare-the-right-files) · [Contents](book/SUMMARY.md)
@@ -23,8 +24,10 @@ Each question has a check you can do on paper.
 
 In the HTML book, choose **Step through** to predict the next move
 on the [first stack](book/start.md#read-the-stack) and the [return stack](book/seed.md#a-return-address-has-a-high-half-too),
-work out [where `execute` returns](book/library.md#where-should-execute-return)
-and track [which bytes the compiler reads and writes](book/cc-statements.md#who-consumes-the-semicolon).
+work out [where `execute` returns](book/library.md#where-should-execute-return),
+[add up prices](book/control.md#add-up-the-prices), track
+[which bytes the compiler reads and writes](book/cc-statements.md#who-consumes-the-semicolon)
+and [trace an argument swap](book/cc-functions.md#which-slots-trade-places).
 The complete tables also work on paper and with JavaScript disabled.
 
 This edition follows the exact [forth-bootstrap](forth-bootstrap)
@@ -125,7 +128,9 @@ replays live-bootstrap or boots a kernel.
   executables with the output of `tests/cc/job.fth`.
 - A fence marked `example=seed` or `example=library` runs as a named
   file. For `example=compiler` the checker compiles C, then runs the
-  result. It compares status and both output streams. Use `hex=` for
+  result. The two `example=functions` cases use the teaching job.
+  The checker verifies the slot exchanges, calls and stack cleanup.
+  It compares status and both output streams. Use `hex=` for
   raw bytes such as the call in `twice`. Refusals must
   report the specified code and line and leave no output file.
   Selected ELF offsets are checked against the worked traces. The

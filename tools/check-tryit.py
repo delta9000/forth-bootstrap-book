@@ -21,9 +21,11 @@ def examples(blocks):
         if not tag.startswith("example="):
             continue
         kind = tag[8:]
-        if {"seed": "forth", "library": "forth", "compiler": "c"}.get(kind) != lang:
+        if {"seed": "forth", "library": "forth", "compiler": "c", "functions": "c"}.get(kind) != lang:
             raise ValueError(f"{where}: unknown example or language {info}")
         metadata = " ".join(args)
+        if kind == "functions" and not re.fullmatch(r"status=\d+", metadata):
+            raise ValueError(f"{where}: functions exercises require just an exit status")
         if not (re.fullmatch(r"status=\d+( (output=\S+|hex=(?:[0-9a-fA-F]{2})+))?", metadata)
                 or kind == "compiler" and re.fullmatch(r"error=[1-9]\d* line=[1-9]\d*", metadata)):
             raise ValueError(f"{where}: invalid example expectations {metadata}")
@@ -140,8 +142,9 @@ def required_cases(cases):
     required = Counter(
         (page + ".md", kind, "status")
         for kind, pages in (
-            ("seed", ["start", "seed", "seed", "reader"] + ["compiler-loop"] * 5),
-            ("library", ["library"] * 3 + ["control"] * 4 + ["arena"] * 3),
+            ("seed", ["start"] + ["seed"] * 3 + ["reader"] + ["compiler-loop"] * 5),
+            ("library", ["library"] * 4 + ["control"] * 5 + ["arena"] * 3),
+            ("functions", ["cc-functions"] * 2),
             ("compiler", ["load", "cc-prep", "cc-expressions", "cc-program", "cc-program", "cc-locals",
                           "cc-branch", "cc-loop", "cc-functions", "cc-memory", "tinycc"]),
         ) for page in pages
@@ -178,6 +181,26 @@ def check_step(job, source, runner, expected: int | Refusal):
         return image
 
 
+def check_exchange(image, count):
+    """The gap examples exchange the two outer slots immediately before the call."""
+    first, args = {2: (0x10a, (49, 7)), 3: (0x140, (61, 7, 5))}[count]
+    last = (count - 1) * 8
+    expected = bytearray()
+    for n in args:
+        # Load a positive int, sign-extend and push its high half first.
+        expected.extend(b"\xb8" + n.to_bytes(4, "little") + b"\x99\x52\x50")
+    # cc-native-swap-halves loads eax and ecx, then stores in reverse order.
+    for half in (0, 4):
+        for opcode, slot in (("8b 84", 0), ("8b 8c", last), ("89 8c", 0), ("89 84", last)):
+            expected.extend(bytes.fromhex(opcode + " 24"))  # [esp + displacement]
+            expected.extend((slot + half).to_bytes(4, "little"))
+    after_call = first + len(expected) + 5
+    expected.extend(b"\xe8" + (0xc0 - after_call).to_bytes(4, "little", signed=True))
+    expected.extend(b"\x81\xc4" + (count * 8).to_bytes(4, "little"))
+    if image[first:first + len(expected)] != expected:
+        raise ValueError(f"gap with {count} arguments: check pushes, swap of 0 and {last}, call and cleanup")
+
+
 def check_steps(jobs, examples, images, runner, pool):
     """Cross-check independently compiled files and the intermediate instruction streams."""
     cases = {where.split(":")[0]: (body.encode(), int(expect["status"]))
@@ -198,6 +221,11 @@ def check_steps(jobs, examples, images, runner, pool):
                ("branch", "cc-branch.md"), ("loop", "cc-loop.md"),
                ("functions", "cc-functions.md"), ("functions", "cc-memory.md")]
     trials.extend((step, *cases[page]) for step, page in matches)
+    # The two gap programs use the teaching job. Check how the compiler
+    # passes the arguments as well as the result of the subtraction.
+    gaps = [(body.encode(), int(expect["status"]))
+            for _, kind, body, expect in examples if kind == "functions"]
+    trials.extend(("functions", source, status) for source, status in gaps)
     if {step for step, _, _ in trials} != jobs.keys():
         raise ValueError("missing compiler step checks")
     results = {}
@@ -226,6 +254,8 @@ def check_steps(jobs, examples, images, runner, pool):
     for step, page in matches:
         if results[step, cases[page][0]] != images[page]:
             raise ValueError(f"{step}: different executable from tests/cc/job.fth for {page}")
+    for count, (source, _) in enumerate(gaps, start=2):
+        check_exchange(results["functions", source], count)
     print(f"{len(jobs)} compiler steps passed, {len(trials)} runs, {len(matches)} whole-file matches")
 
 
@@ -245,8 +275,10 @@ def main():
     images = {}
     variants = []
     with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
-        work = [pool.submit(check_example, *case, runner) for case in cases]
-        for (where, kind, _, _), future in zip(cases, work):
+        # Named lesson inputs run through check_steps, not the full driver.
+        direct = [case for case in cases if case[1] != "functions"]
+        work = [pool.submit(check_example, *case, runner) for case in direct]
+        for (where, kind, _, _), future in zip(direct, work):
             try:
                 image = future.result()
             except (OSError, ValueError, subprocess.TimeoutExpired) as exc:

@@ -102,8 +102,8 @@ Now trace the first call in `choose`. The return address of
 - For `0 choose`, fetch the address stored in the cell. That takes
   us straight to B+48 to push 105.
 
-Both paths return at B+66. To see how the interpreter uses this
-same choice, follow [the next token](#who-reads-the-next-token).
+Both paths return at B+66. What if one path took us back to
+the test?
 
 <details>
 <summary>How can 0branch pick an address without a branch of its own?</summary>
@@ -133,6 +133,71 @@ for both the subtraction and the addition, so `dup >r` saves a copy
 on the return stack. Then `- and` subtracts B+15 from B+48 and masks
 the difference. Finally `r> + >r` adds the result to the saved B+15
 and puts the chosen address on the return stack.
+
+</details>
+
+## Add up the prices
+
+Let's add the first two entries in [our price table](library.md#read-a-table).
+The word `total` takes a count from 0 to 3. Stay in that range
+because the table has no bounds check.
+
+We'll need a way to copy a cell that's under another one.
+[`over ( a b -- a b a )`](words.md#with-the-library) copies the second
+cell from the top. For example, `7 3 over` leaves `7 3 7`.
+
+Save this as `total.fth`. Which price will the loop fetch **first**?
+
+```forth example=library status=15
+create prices 6 , 9 , 20 ,
+: total
+  0 swap
+  begin, dup while,
+    1- swap over prices cell[] @ + swap
+  repeat, drop ;
+2 total die
+```
+
+Run `./seed-forth forth/010-lib.fth total.fth` and check
+`echo $?`. The sum alone can't tell you the order.
+
+The loop keeps two cells, **sum** and **count**, with the count
+on top. `0 swap` sets them up. Three immediate words compile the
+loop. Here's what happens when `total` runs.
+
+- `begin,` marks the start of the test. `dup` copies the count.
+- The test compiled by `while,` consumes that copy. Zero takes
+  us past `repeat,` to `drop`, which removes the original count.
+- Otherwise we run the body. The jump compiled by `repeat,`
+  takes us back to `dup`.
+
+We need the index twice, once to read a price and once as the
+next count. Watch which copy of 1 survives the first pass.
+
+<div class="stack-trace">
+
+| After | Data stack |
+|---|---|
+| First test | `0` `2` |
+| `1-` | `0` **`1`** |
+| `swap` | **`1`** `0` |
+| `over` | **`1`** `0` `1` |
+| `prices cell[] @` | **`1`** `0` `9` |
+| `+` | **`1`** `9` |
+| `swap` | `9` **`1`** |
+
+</div>
+
+The loop reads **9 first**. Draw the next pass from `9 1`.
+Try counts 0 and 3 too. Which one never reads the table?
+
+<details>
+<summary>Check the sums and the last test</summary>
+
+The next pass reads index 0 and leaves `15 0`. The test consumes
+a copy of the zero. The final `drop` leaves 15 for `die`.
+Starting with zero skips the body and gives 0. Starting with
+three reads 20, 9 and 6 in that order and gives 35.
 
 </details>
 
@@ -263,8 +328,10 @@ inside the library's `interpret` loop.
 `found-immediate? state @ 0= or if, execute else, call, then,`
 
 After a successful lookup, the word's code address (xt) is on the
-stack. If the word is immediate or we're in interpret mode,
-`execute` runs it now. Otherwise `call,` writes a call for later.
+stack. `state @ 0=` tests whether the mode is zero. If the word
+is immediate or we're in interpret mode, `execute` runs it now.
+Otherwise `call,` writes a call for later.
+
 What happens if we write a word that needs to read the next token?
 
 <details>

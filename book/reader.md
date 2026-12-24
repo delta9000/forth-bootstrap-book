@@ -184,31 +184,46 @@ and a name. `LATEST` points to the newest header. From there,
 `find` follows the links, comparing lengths first, then name bytes.
 The newest definition of a name wins.
 
-Follow the last link in the search for `dup`. At `0x08048165` we
-reach `!`. Its name is one byte long, so we can skip it. The first
-byte of its header, the **tag**, is `18` in hex, or 24 in decimal.
-The low bit tells the compiler when to run the word. Shift it out
-to get the distance back to the previous header.
+Near the end of the search we reach `!`. Its one-byte name
+can't match. The link takes us back 12 bytes to this header.
+The first byte is the **tag**. Its low bit tells the compiler
+when to run the word. The other bits tell us how to follow the
+next link. Where does the code start?
 
 ```text
-tag 24 divided by 2          = 12 bytes back
-0x08048165 minus 12          = 0x08048159
-bytes at that address        =  00  03  64  75  70
-                               tag   3   d   u   p
+offset   0    1    2    3    4    5
+hex     00   03   64   75   70   E8 ...
+        tag  len   d    u    p   call dpush
 ```
 
-The length and all three letters match. `find` saves the tag address
-in `LAST_FOUND` and returns **the address just past the name**.
-Skip one byte each for the tag and length, then the name itself.
-For `dup`, that gives `0x08048159 + 2 + 3 = 0x0804815E`.
+The length and all three letters match. `find` saves the tag
+address in `LAST_FOUND` and returns **the address just past the
+name**. Two bytes for the tag and length plus three for `dup`
+put the first instruction at offset 5.
 
-The stack now holds `21 0x0804815E`. The seed takes the address
+<details>
+<summary>Check the 12 bytes back and the five bytes forward</summary>
+
+The tag of `!` is hex `18`, or 24 in decimal. Shift the low bit out to get
+the distance to the previous tag. Here that gives 24 divided
+by 2, or 12 bytes.
+
+```text
+tag of !     0x08048165
+tag of dup   0x08048165 minus 12 = 0x08048159
+code of dup  0x08048159 + 2 + 3 = 0x0804815E
+```
+
+</details>
+
+The stack now holds `21 xt`. The seed takes the code address
 off the stack and calls it, leaving 21 on top for `dup` to copy.
 The next word, `+`, adds the copies.
 
-If the name differs, how do we follow a link with distance zero?
-The four bytes **before** the tag hold the previous header's full
-address. For `dup` that address is zero, ending the search.
+What if we wanted a different name? The zero tag on `dup` gives
+no distance. Instead, the four bytes **before** the tag hold the
+previous header's full address. For `dup` that address is zero,
+ending the search.
 
 Even `21` goes through `find`. Before lookup the seed saves
 `TIB` and the count on the return stack. When the search fails,
@@ -335,6 +350,7 @@ You can now follow `dup` from three bytes in a file to a call
 that copies 21. The seed can reuse the buffer as soon as it has
 the code address.
 
-Next we'll [give `dup +` a name](compiler-loop.md). Keep those
-three boxes in mind. If we ask the seed to read `hello` and
-print it, what will be in the buffer when the write runs?
+Does the seed have to look up `dup` every time it runs
+[`twice`](compiler-loop.md)? Once we know when the seed reads
+each name, we can predict what happens when we ask it to print
+`hello`. This time draw five boxes.

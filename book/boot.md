@@ -18,6 +18,12 @@ create answers  21 twice ,  22 twice ,
 runs @ 1- answers cell[] @
 ```
 
+As in [the price table](library.md#read-a-table), `create` gives
+the table a name. Each `,` stores the result of one call to `twice`.
+On the last line `runs @` fetches the call count and `1-` subtracts
+one to make an index. Then `answers` pushes the table address,
+`cell[]` finds the chosen cell and `@` fetches the number there.
+
 On the first call, `runs @` gives 1. What will the second call
 print if `runs @` gives 1 again? What if it gives 2?
 Predict the index each time.

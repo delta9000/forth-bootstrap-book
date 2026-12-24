@@ -80,8 +80,10 @@ double quotes, the preprocessor looks beside that file first.
 
 ## Hand the job back to the bootstrap
 
-Look at the [driver](load.md#where-does-compilation-end) again.
-We can now account for the work in each line.
+In `build functions`, our `compile-file` ran the compiler.
+In the full job, the [driver's `tool-main`](load.md#where-does-compilation-end)
+takes over.
+Both reach the same declaration parser. What changes around it?
 
 | What our last job does | What the full job adds |
 |---|---|
@@ -89,10 +91,9 @@ We can now account for the work in each line.
 | `definitions` asks the declaration parser for one definition at a time. | `cc-native-program` puts that loop together with the entry routine, runtime and final patches. |
 | `send-file` requires one complete write to standard output. | `tool-write-output` opens a named file, handles short writes and closes it. |
 
-The [source of the full job](load.md#where-does-compilation-end)
-contains none of the teaching definitions. We'll use the
-bootstrap's own files from here on. You can close the shell
-here and pick up with the pointer calculation below.
+The full job loads none of our teaching definitions. We'll use
+the bootstrap's own files from here on. You can close the shell
+and pick up with the pointer calculation below.
 
 ## One more pointer past the last argument
 

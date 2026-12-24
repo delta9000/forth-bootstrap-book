@@ -1,11 +1,10 @@
 # When does a word run?
 
-What can `dup` copy when the only number it needs is still on
-the next line?
+Which line makes the seed look up `dup`? Which line copies 21?
 
-The first line gives `dup +` a name, `twice ( n -- 2n )`. Predict
-the exit status. Then save both lines as `twice.fth` and run
-`./seed-forth twice.fth`. Check the status with `echo $?`.
+Return to [your first definition](seed.md#give-the-work-a-name).
+Save just these two lines as `twice.fth`. Run
+`./seed-forth twice.fth` and check the exit status with `echo $?`.
 
 ```forth example=seed status=42
 : twice dup + ;
@@ -15,9 +14,11 @@ the exit status. Then save both lines as `twice.fth` and run
 <details>
 <summary>Check the status and when the copy happens</summary>
 
-The program prints nothing and exits with **42**. The stack stays
-empty through the whole first line. On the second line `21` puts
-a number on the stack and `twice` runs `dup` followed by `+`.
+On the first line the seed looks up `dup` and `+`. The stack
+stays empty between words. On the second line `21` puts a
+number on the stack. Calling `twice` runs `dup` and `+` without
+looking either name up again. The program prints nothing
+and exits with **42**.
 
 </details>
 

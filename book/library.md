@@ -511,7 +511,49 @@ the start of the code. Its length stays 21 bytes.
 
 </details>
 
-The address we got from `' half` points just past the name, where
-the code makes room for a cell. Returning to that address starts
-`half`. Could we [skip part of a word](control.md) by returning
-to an address in the middle of it?
+## Read a table
+
+`half` always pushes 21. What could a word push if we wanted to
+choose among three prices?
+
+`create prices` defines a word that pushes the address of the
+first byte after its code. Call that address `P`. That's where
+`here` points when `create` finishes. A comma on its own is a
+word. Each `,` takes a value from the stack, stores a full cell
+at `here` and advances `HERE` by eight bytes.
+
+```forth example=library status=9
+create prices  6 ,  9 ,  20 ,
+1 prices cell[] @ die
+```
+
+The first line puts 6 at `P`, 9 at `P + 8` and 20 at `P + 16`.
+The word `cell[] ( index base -- addr )` adds eight times the index
+to the base. Index 0 picks the first cell. Which address reaches
+`@` on the second line? What value does it fetch?
+
+Save this as `prices.fth` and run `./seed-forth forth/010-lib.fth prices.fth`.
+Check the status with `echo $?`. Now replace `1` with `3 1-`.
+The word `1-` subtracts one. Predict the new address and status
+before running the file again.
+
+<details>
+<summary>Follow both indexes</summary>
+
+| After | First run | Second run |
+|---|---|---|
+| Compute the index | `1` | `2` |
+| `prices` | `1 P` | `2 P` |
+| `cell[]` | `P + 8` | `P + 16` |
+| `@` | `9` | `20` |
+
+The exit statuses are **9** and **20**. The last index is 2
+because we started at 0. `cell[]` does no bounds checking.
+
+</details>
+
+`prices` gives us the address of the data. What would `' prices`
+give us? Tick finds the address of the code that pushes `P`.
+Returning to that address starts the word. Could we
+[skip part of a word](control.md) by returning to an address
+in the middle of it?

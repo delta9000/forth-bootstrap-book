@@ -100,11 +100,8 @@ Look for `854 bytes` and `seed-forth: OK`. The first reports the size.
 The second compares the file's SHA-256 digest with the recorded one.
 Even a single wrong byte can leave the size unchanged.
 
-The seed needs i386 execution support. If your kernel lacks it, install
-QEMU user mode and prefix `./seed-forth` and the executables it writes
-with `qemu-i386`. You won't need a 32-bit C library.
-These programs run with your permissions, even under
-`qemu-i386`. Use inputs you trust.
+Try the first line of Forth. These programs run with your
+permissions, even under QEMU. Use inputs you trust.
 
 ```sh
 work=$(mktemp -d)
@@ -117,9 +114,28 @@ printf 'exit %s\n' "$status"
 Expect `exit 42`. The shell prints that line. The seed itself
 writes nothing.
 
-Now change one `21` to `22` in the first `printf` and run
-the block again. If you predicted 43, you can already follow
-a value from the Forth stack to the shell.
+<details>
+<summary>Got “Exec format error” and exit 126?</summary>
+
+If the digest matched, your kernel may lack support for 32-bit
+x86 (i386) programs. Install QEMU user mode for Linux. In the
+same shell, run the file you just made through `qemu-i386`.
+
+```sh
+status=0
+qemu-i386 ./seed-forth "$work/answer.fth" || status=$?
+printf 'exit %s\n' "$status"
+```
+
+If you see `exit 42`, keep putting `qemu-i386` before
+`./seed-forth` and the executables it writes. You won't need
+a 32-bit C library.
+
+</details>
+
+Now change one `21` to `22` in the command that writes
+`answer.fth`. Create the file again and run it the same way.
+You should see `exit 43`.
 
 ## The whole bootstrap on one page
 
@@ -180,5 +196,4 @@ changes. Here are three ways we'll put one to the test.
   and still land on the right instruction?
 
 We can already add two copies of 21. Next, we'll
-[make the second copy with `dup`](seed.md). If it lost the top
-32 bits, would our little test catch it?
+[define a word](seed.md) that doubles a number.

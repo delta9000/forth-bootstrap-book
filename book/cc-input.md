@@ -46,6 +46,8 @@ buffer, reads the bytes into it and saves the count in
 We insist on a first digit before the loop. Otherwise empty
 input would give us a perfectly plausible zero.
 
+In [the price loop](control.md#add-up-the-prices) we tested how
+many entries remained. Here `while,` tests the flag from `digit?`.
 `cc-peek-char` lets us inspect a byte without taking it.
 At the end of the buffer it returns zero, which fails `digit?`.
 `cc-next-char` takes a byte and advances. Subtracting `[char] 0`
@@ -251,7 +253,7 @@ variable cc-ra-n
 </details>
 
 Look for `cc-name-find` in the next listing. It searches two arrays
-using the [library's `cell[]`](library.md#where-the-next-byte-goes).
+using the [library's `cell[]`](library.md#read-a-table).
 At index 2 it reads the length 16 bytes into one array. If the length
 matches, it reads the name's address 16 bytes into the other.
 

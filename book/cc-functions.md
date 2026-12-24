@@ -56,16 +56,30 @@ compile-file
 
 Use `build < "$work/test.c"` to test your own version.
 
-The first line restores the bootstrap's statement parser for
-nested bodies. The full function reader already calls that parser
-for its outer block. `cc-skip-storage-quals` reads prefixes
-such as `static` and leaves the first ordinary token available.
-We keep reading declarations until we see end of input, then
-check that required definitions were supplied.
+What happened to [our statement parser](cc-locals.md#read-a-whole-block)?
+The same `compile-file` still calls `program`. The two lines
+with `is` change where we go from there.
 
-The loop follows `cc-native-program`. We're still reading one
-source buffer directly, so keep preprocessor directives out of
-this job.
+<div class="parser-routes">
+
+| Which word runs? | `build loop` | `build functions` |
+|---|---|---|
+| When `compile-file` calls `program` | `framed-main` | `definitions` |
+| When a block calls `cc-parse-stmt-fwd` | `loop-stmt` | `cc-parse-stmt` |
+
+</div>
+
+Follow `return n + n;`. Our `definitions` loop asks the bootstrap
+to read the declaration of `twice`. Its function reader calls
+`cc-parse-stmt` directly for that return. Put braces around the
+return and the inner block reaches the same parser through
+`cc-parse-stmt-fwd`. That's why we changed both lines.
+
+After `twice`, the loop runs again for `main`.
+`cc-skip-storage-quals` skips prefixes such as `static`.
+At end of input we check that required definitions were supplied.
+We still read one source buffer directly, so keep preprocessor
+directives out of this job.
 
 ## Give n a slot
 
@@ -184,7 +198,7 @@ in a fresh shell with just the [Bash setup](cc-first.md#set-up-the-file).
 
 ## Pass two arguments
 
-```c
+```c example=functions status=42
 int gap(int a, int b) { return a - b; }
 int main(void) { return gap(49, 7); }
 ```
@@ -206,6 +220,13 @@ hex `10` gives back both eight-byte slots. But 7 was on top.
 Calling immediately would give 7 − 49 = −42, or 214 in the low
 byte. To get 42 the compiler emits a swap before the call.
 
+## Which slots trade places?
+
+The [price loop](control.md#add-up-the-prices) kept a sum and a
+count. Here we keep the argument count and an index. Each trip
+around the loop writes instructions to exchange the next pair of
+slots, working from the ends inward.
+
 ```forth excerpt=cc/100-cc-expr.fth lines=268-274
 : cc-native-reverse-args                         ( n -- )
   0
@@ -216,23 +237,82 @@ byte. To get 42 the compiler emits a swap before the call.
   repeat, 2drop ;
 ```
 
-Trace this word with a count of 2. The loop keeps the count
-and an index on the Forth stack. `cc-native-swap-args` takes
-two byte offsets from `esp` and emits instructions to exchange
-those slots at run time. What offsets does it get?
+The numbers on **Forth's stack** tell the compiler which slots
+to swap. The arguments 49 and 7 will occupy those slots on the
+**C program's stack** when it runs.
+
+[`over ( a b -- a b a )`](words.md#with-the-library) copies the
+second cell from the top. Start with count 2 and index 0.
+Which cell does the second `over` copy?
+
+<div class="stack-trace">
+
+| After | Forth data stack |
+|---|---|
+| Start | `2` `0` |
+| `over` | `2` `0` **`2`** |
+| `2 /` | `2` `0` `1` |
+| `over` | `2` `0` `1` **`0`** |
+| `>` | `2` `0` `true` |
+| Test at `while,` | `2` `0` |
+
+</div>
+
+The first copy gives us the count, the second the index.
+`>` asks whether half the count is greater than the index.
+The test consumes that flag and leaves both original cells.
+After each exchange `1+` adds one to the index. When the test
+fails, `2drop` removes the count and index.
+
+Now try the body. `dup 8 * >r` saves the index in bytes on the
+return stack. `1-` subtracts one, so `over 1-` gives the last
+index. Follow the next `over -` to find the slot at the far end.
+Which two byte offsets from `esp` reach `cc-native-swap-args`?
 
 <details>
 <summary>Check the exchange</summary>
 
-The stack starts the loop with `2 0`. Half of 2 is greater
-than 0, so we enter the body. `dup 8 * >r` saves 0.
-`over 1- over -` gives the index at the other end, 2 − 1 − 0.
-Multiply by 8, retrieve 0 and swap. The offsets are `0 8`.
-At index 1 the loop stops.
+| After | Data stack | Saved offset |
+|---|---|---|
+| `dup 8 * >r` | `2 0` | `0` |
+| `over 1-` | `2 0 1` | `0` |
+| `over` | `2 0 1 0` | `0` |
+| `-` | `2 0 1` | `0` |
+| `8 *` | `2 0 8` | `0` |
+| `r>` | `2 0 8 0` | — |
+| `swap` | `2 0 0 8` | — |
+
+`cc-native-swap-args` consumes **0 and 8** and writes the
+instructions to exchange those slots. That leaves `2 0`.
+At index 1 the test asks whether 1 is greater than 1. We're done.
 
 The exchange puts 49 at `esp` and 7 at `esp + 8`. Now `a` at
 `ebp + 16` gets 49 and `b` at `ebp + 24` gets 7. Reversing those
 values would change the sign of the result.
+
+</details>
+
+## What changes with three arguments?
+
+Start with `3 0`. How many exchanges does the compiler emit?
+Which value stays put? Subtracting `b` twice lets us detect a
+mix-up between the second and third arguments.
+
+```c example=functions status=42
+int gap(int a, int b, int c) { return a - b - b - c; }
+int main(void) { return gap(61, 7, 5); }
+```
+
+Save this in `"$work/test.c"` and run `build functions < "$work/test.c"`.
+
+<details>
+<summary>Check all three slots</summary>
+
+The division in `3 2 /` drops the remainder and leaves 1. Only index 0
+passes the test. The other index is 3 − 1 − 0 = 2. Swapping
+offsets 0 and 16 moves 61 to the top and leaves 7 at offset 8.
+The program returns 61 − 7 − 7 − 5 = **42**. Swapping the
+last two arguments by mistake would give 61 − 5 − 5 − 7 = 44.
 
 </details>
 

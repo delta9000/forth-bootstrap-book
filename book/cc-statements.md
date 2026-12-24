@@ -141,10 +141,11 @@ us where the load ends and the return begins.
 
 ## Who consumes the semicolon?
 
-Our `result,` checks the semicolon before emitting the return.
-The full compiler has to handle a bare `return;` in a `void`
-function too. After `cc-parse-stmt` reads `return`, the next
-token tells us whether there's an expression.
+In `build main`, our `result,` checks the semicolon before
+`return,` emits the return. Now follow the same input through
+the bootstrap's parser. It also has to handle a bare `return;`
+in a `void` function. After `cc-parse-stmt` reads `return`,
+`cc-parse-return` looks ahead for an expression.
 
 <details>
 <summary>Read the two paths through cc-parse-return</summary>

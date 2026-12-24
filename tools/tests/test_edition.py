@@ -293,7 +293,8 @@ class ExecutedExamples(unittest.TestCase):
         for tag in ("c example=compiler", "c example=compiler status=256",
                     "forth example=seed error=2 line=1", "sh example=seed status=0",
                     "forth example=seed status=0 hex=0", "forth example=seed status=0 hex=gg",
-                    "c example=compiler error=131", "forth example=library status=0 typo=1"):
+                    "c example=compiler error=131", "forth example=library status=0 typo=1",
+                    "forth example=functions status=42", "c example=functions status=42 output=hi"):
             with self.assertRaises(ValueError, msg=tag):
                 list(tryit.examples([("sample", tag.split(), "source\n")]))
 
@@ -312,6 +313,35 @@ class ExecutedExamples(unittest.TestCase):
             ("—", "R 21 U"), ("21", "R U"), ("21", "R"), ("21", "—")])
         self.assertEqual(trace("library.md"), to_return_stack("xt") + [
             ("—", "R"), ("21", "R"), ("21", "—")])
+
+    def test_price_and_argument_stacks(self):
+        def stacks(page):
+            section = (edition.BOOK / page).read_text().split('<div class="stack-trace">')[1]
+            rows = re.findall(r"^\| .*? \| (.*?) \|$", section.split('</div>')[0], re.M)
+            return [re.findall(r"`([^`]+)`", row) for row in rows[1:]]
+
+        self.assertEqual(stacks("control.md"), [
+            ["0", "2"], ["0", "1"], ["1", "0"], ["1", "0", "1"],
+            ["1", "0", "9"], ["1", "9"], ["9", "1"]])
+        self.assertEqual(stacks("cc-functions.md"), [
+            ["2", "0"], ["2", "0", "2"], ["2", "0", "1"],
+            ["2", "0", "1", "0"], ["2", "0", "true"], ["2", "0"]])
+
+    def test_argument_order_and_exchange(self):
+        # The actual two-argument call, starting with the load of 49.
+        image = bytes(0x10a) + bytes.fromhex("""
+            b8 31 00 00 00 99 52 50 b8 07 00 00 00 99 52 50
+            8b 84 24 00 00 00 00 8b 8c 24 08 00 00 00
+            89 8c 24 00 00 00 00 89 84 24 08 00 00 00
+            8b 84 24 04 00 00 00 8b 8c 24 0c 00 00 00
+            89 8c 24 04 00 00 00 89 84 24 0c 00 00 00
+            e8 69 ff ff ff 81 c4 10 00 00 00""")
+        tryit.check_exchange(image, 2)
+        for index in (0x10b, 0x124, 0x139, 0x153, 0x159):
+            damaged = bytearray(image)
+            damaged[index] ^= 1
+            with self.subTest(offset=index), self.assertRaisesRegex(ValueError, "gap"):
+                tryit.check_exchange(damaged, 2)
 
     def test_compiler_cursor_trace(self):
         source = (edition.BOOK / "load.md").read_text()

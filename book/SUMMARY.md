@@ -39,4 +39,6 @@
 
 -----------
 
+[Forth word reference](words.md)
+
 [License](LICENSE.md)

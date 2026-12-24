@@ -80,8 +80,9 @@ After `skip-if-zero` the Forth data stack holds two numbers. The first
 is the address the condition will have in memory. The second
 is the file offset of the four bytes we need to fill in.
 `swap >r` puts the address on the return stack. While it waits
-there we compile one assignment. The token `x` passes through
-`loop-stmt` and `choose-stmt` to `basic`.
+there we compile one assignment. This time `cc-parse-stmt-fwd`
+calls `loop-stmt`. The first token is `x`, so `loop-stmt` hands
+it to `choose-stmt`, which hands it to `basic`.
 
 Start with the backward jump. `r>` retrieves the destination for
 `cc-emit-jmp-vaddr`. After the five bytes of the jump we're

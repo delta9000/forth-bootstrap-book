@@ -1,6 +1,6 @@
 # A cell on a 32-bit machine
 
-Could a broken copy still give us 42?
+How do you double a number without typing it twice?
 
 In [the first file](start.md#try-the-first-file), replace
 everything before the five zeros with `21 dup +`. Keep the
@@ -14,14 +14,44 @@ at the right.
 | `dup` | `21 21` | Keep two copies |
 | `+` | `42` | Replace both by their sum |
 
-Now suppose `dup` copies only the low 32 bits of a 64-bit value and
-fills the rest with zeros. Which row would change for 21?
+## Give the work a name
 
-None of them. All the bits we need for 21 fit in the low half.
-To catch that bug we'll need a number that uses the high half too.
+Put `dup +` in a word of your own. Save these two lines as
+`twice.fth`. The spaces around `:` and `;` matter. Each is a word.
 
-Read the **stack effect** `dup ( a -- a a )` as “take one value
-and leave two copies.” Inputs go before `--` and outputs after it.
+```forth
+: twice dup + ;
+21 twice 0 0 0 0 0 1 syscall6
+```
+
+The colon reads the name `twice`. The words up to the semicolon
+say what to do **when we call it**. So `21 twice` follows the three
+rows above. What if you replace `21 twice` with `7 twice twice`?
+Run `./seed-forth twice.fth` with each version and check `echo $?`.
+
+The first gives 42. In the second, the first call leaves 14
+for the next one to double, giving 28.
+
+**Your turn.** Define `triple` using `twice`. Start with
+`14 dup` on paper. How can you double just one copy, then
+add the other? Try your new word with `14 triple`.
+
+<details>
+<summary>Check the definition and the stack</summary>
+
+```forth example=seed status=42
+: twice dup + ;
+: triple dup twice + ;
+14 triple 0 0 0 0 0 1 syscall6
+```
+
+Inside `triple`, `dup` gives `14 14`. The call to `twice`
+leaves `14 28`. The final `+` gives 42.
+
+</details>
+
+We write the [**stack effect**](words.md) of `twice` as `( n -- 2n )` and
+of `dup` as `( a -- a a )`. Inputs go before `--` and outputs after it.
 Values farther down stay put. Leave these notes out of seed programs.
 
 The word `swap ( a b -- b a )` exchanges the top two values.
@@ -37,6 +67,11 @@ leaving `9`.
 </details>
 
 ## One value in two places
+
+Could a broken copy still give us 42? Suppose `dup` copies only
+the low 32 bits of a 64-bit value and fills the rest with zeros.
+All the bits of 21 fit in the low half. To catch that bug we'll
+need a number that uses the high half too.
 
 Each stack item is a **cell** of eight bytes, or 64 bits. The seed
 keeps the top cell in two 32-bit registers inside the i386 processor.
@@ -58,10 +93,56 @@ registers still say `0:21`.
 | `dup` | `0:21` | `S − 8` | `21 0` |
 | `+` | `0:42` | `S` | none |
 
-**A copy needs both halves.** Here is the helper `dpush` that
-`dup` calls in `seed/000-seed.hex0`. Each pair of hexadecimal digits
-on the left is one byte. In base 16, `A` through `F` stand for 10
-through 15. On the right, `TOS` means top of stack and
+### A test that a half-width copy would fail
+
+The smallest number with a nonzero high half is 2³², or
+`4294967296`. Call it `B`. We can make `B` by adding 1 to
+`4294967295`. The low half fills with zeros and a 1 carries
+into the high half, giving `1:0`.
+
+There's a catch. The shell sees only the low eight bits. Even
+if `dup +` loses a whole `B`, those bits stay zero. **Divide by
+`B`** to bring the high half down where we can see it. The word
+`/` divides the second value by the top one as unsigned numbers
+and drops the remainder.
+
+Count in multiples of `B`. What exit status do you predict for
+this file? Try again on paper with the faulty `dup`. It keeps
+the original `1:0` on top in the registers but saves `0:0`
+in memory just below it. Every other push still works.
+
+```forth example=seed status=3
+4294967295 1 + dup + 4294967296 + 4294967296 /
+0 0 0 0 0 1 syscall6
+```
+
+Run the two lines with `./seed-forth` as in
+[the first file](start.md#try-the-first-file). Check the exit
+status even though the program prints nothing.
+
+<details>
+<summary>Compare the two copies and the exit statuses</summary>
+
+| After | Full copy | Faulty copy |
+|---|---|---|
+| `4294967295 1 +` | `1:0` | `1:0` |
+| `dup` | `1:0 1:0` | `0:0 1:0` |
+| `+` | `2:0` | `1:0` |
+| `4294967296 +` | `3:0` | `2:0` |
+| `4294967296 /` | `0:3` | `0:2` |
+
+The seed exits with **3**. Two copies of `B` plus another `B`
+make three. Losing the high half of one copy would give **2**.
+
+</details>
+
+### Where the copy goes
+
+Which instruction saves the high half we just tested? Here is
+the helper `dpush` that `dup` calls in `seed/000-seed.hex0`.
+Each pair of hexadecimal digits on the left is one byte.
+In base 16, `A` through `F` stand for 10 through 15.
+On the right, `TOS` means top of stack and
 `mov destination, source` copies into the destination.
 
 ```hex0 chunk=seed-dpush
@@ -76,7 +157,8 @@ C3                          ; ret
 ```
 
 The stack grows toward lower addresses. Subtracting eight from
-`esi` makes room for one cell. In the `dup` row, the two stores
+`esi` makes room for one cell. The store from `edx` saves the
+high half at `[esi+4]`. Back in `21 dup +`, the two stores
 put 21 at `S − 8` and 0 at `S − 4`. That's the same value we
 still have in `edx:eax` as `0:21`.
 
@@ -161,49 +243,6 @@ AD                          ; lodsd                         ; eax = the high hal
 C2 04 00                    ; ret 4
 
 ```
-
-</details>
-
-### A test that a half-width copy would fail
-
-The smallest number with a nonzero high half is 2³², or
-`4294967296`. Call it `B`. We can make `B` by adding 1 to
-`4294967295`. The low half fills with zeros and a 1 carries
-into the high half, giving `1:0`.
-
-There's a catch. The shell sees only the low eight bits. Even
-if `dup +` loses a whole `B`, those bits stay zero. **Divide by
-`B`** to bring the high half down where we can see it. The word
-`/` divides the second value by the top one as unsigned numbers
-and drops the remainder.
-
-Count in multiples of `B`. What exit status do you predict for
-this file? Try again on paper with the faulty `dup`. It keeps
-the original `1:0` but makes a copy of `0:0`. Every other push
-still works.
-
-```forth example=seed status=3
-4294967295 1 + dup + 4294967296 + 4294967296 /
-0 0 0 0 0 1 syscall6
-```
-
-Run the two lines with `./seed-forth` as in
-[the first file](start.md#try-the-first-file). Check the exit
-status even though the program prints nothing.
-
-<details>
-<summary>Compare the two copies and the exit statuses</summary>
-
-| After | Full copy | Faulty copy |
-|---|---|---|
-| `4294967295 1 +` | `1:0` | `1:0` |
-| `dup` | `1:0 1:0` | `0:0 1:0` |
-| `+` | `2:0` | `1:0` |
-| `4294967296 +` | `3:0` | `2:0` |
-| `4294967296 /` | `0:3` | `0:2` |
-
-The seed exits with **3**. Two copies of `B` plus another `B`
-make three. Losing the high half of one copy would give **2**.
 
 </details>
 
