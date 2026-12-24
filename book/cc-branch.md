@@ -99,8 +99,13 @@ token is the keyword `if`. When it is, we compile the condition.
 Later, when the program runs, the processor will decide whether
 to skip the block.
 
-The test sets the processor's zero flag. Before looking at
-the bytes, predict which halves of a 64-bit value we must test.
+The [Forth test](arena.md#keeping-a-decision-alive) combined
+the two halves of a cell. Here we'll test them separately.
+When can we skip the second test?
+
+The jump ends at `0xf1`. The first instruction after the block
+is at `0x110`. Predict the four bytes after `0f 84` before you
+look at the file.
 
 ```sh
 od -An -tx1 -j229 -N12 "$work/out"
@@ -128,12 +133,9 @@ gives it back and calls `basic`. That brings us to
 The next free byte is now at `0x110`. We still have `0xed` on
 the stack.
 
-The processor measures from the end of the jump. Add four to
-the saved offset to get that starting point. Can you recover
-the distance in the table?
-
-`cc-patch-rel32-to-here` writes
-`0x110 − (0xed + 4) = 0x1f` into the four bytes, low byte first.
+Add four to the saved offset to reach the end of the jump.
+`cc-patch-rel32-to-here` writes `0x110 − (0xed + 4) = 0x1f`
+into the four bytes, low byte first.
 
 With 42 in `x` we run all 31 bytes inside the braces and
 return 7. With zero we skip those bytes and read the outer

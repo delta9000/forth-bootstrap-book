@@ -1,12 +1,8 @@
 # The library survives the boot
 
-The [jump we wrote into `find`](arena.md#which-definition-is-in-use)
-leads into a job's working memory. The kernel clears that memory
-between jobs. How can it safely ask Forth to read the next file?
-
-Let's run one file twice on the same boot. These two commands
-go on the guest disk. The job uses the library as it stands so
-we can see what survives even without patching `find`.
+Let's run one file twice on the same boot. We'll start with a job
+that leaves [`find`](arena.md#which-definition-is-in-use) alone.
+These two commands go on the guest disk.
 
 ```text
 /seed-forth /answer.fth
@@ -24,9 +20,10 @@ runs @ 1- answers cell[] @
 
 As in [the price table](library.md#read-a-table), `create` gives
 the table a name. Each `,` stores the result of one call to `twice`.
-On the last line `runs @` fetches the call count and `1-` subtracts
-one to make an index. Then `answers` pushes the table address,
+On the last line shown, `runs @` fetches the call count and
+`1-` subtracts one to make an index. Then `answers` pushes the table address,
 `cell[]` finds the chosen cell and `@` fetches the number there.
+The remaining lines use `emit` to print its two digits and a newline.
 
 On the first call, `runs @` gives 1. What will the second call
 print if `runs @` gives 1 again? What if it gives 2?
@@ -73,16 +70,17 @@ lives in `edx:eax` and a padded return address takes one cell.
 
 ## What can one sector do?
 
-Return to the [first definition](compiler-loop.md#where-the-first-call-lands).
-Before it reads a single line of the library, the sector can compile
-`twice` and leave 42 on the stack.
+On a separate boot, give the bare sector just these two lines.
+We can then see exactly where it puts our
+[first definition](compiler-loop.md#where-the-first-call-lands).
+On a full boot the library uses that space first.
 
 ```forth
 : twice dup + ;
 21 twice
 ```
 
-Where did it put the code for `+`? Here are **all 28 bytes**
+Where did it put the call to `+`? Here are **all 28 bytes**
 added to the dictionary. Addresses and bytes are hexadecimal.
 
 ```text
@@ -955,10 +953,10 @@ bytes of `cell[]` at **`0x305B3`** and follows its final call to
 those instructions to encode a register. The program uses them
 to find a number.
 
-Suppose the next job loads our C compiler. Its definitions will
-belong to that job, just like `twice` and `answers`. It can call
-the resident `cell[]` as it writes a new executable.
+To see a jump undone, follow `check_jobs` in `boot/test.py`. One
+job redirects `cell[]` twice. The next checks that the jump opcode
+`E9` is gone and uses `cell[]` to compute 60 + 8, the code for `D`.
 
-What goes into that file if all the program does is return 42?
-Let's [build the first few bytes](cc-first.md) and inspect the
-instructions our Forth writes for the kernel to run.
+Now ask `/seed-forth` to write a file called `/out`. Then ask the
+kernel to run `/out`. By then the first job's working memory is
+gone. [Where will the kernel find the first instruction?](cc-first.md)

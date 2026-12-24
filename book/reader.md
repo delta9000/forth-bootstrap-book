@@ -1,7 +1,7 @@
 # From text to a word
 
-The boot sector knows how to copy a cell. How does it know
-when to do it? Look at this program from the sector's side.
+In `21 dup +`, `dup` starts at the fourth byte of our text.
+How does the sector get from there to the code that copies 21?
 
 ```forth example=sector stack=42
 21 dup +
@@ -84,9 +84,11 @@ the end. Only now will the sector try to read a number.
 
 ## Let a word read the next name
 
-The sector's scanner is private. Suppose we want to write a
-Forth word that gets to read the next token itself. The second
-file on the disk, `boot/reader.fth`, adds three words we can call.
+In `: twice dup + ;`, the colon gets to read `twice` as a name.
+What if we want to write a Forth word that can do that too?
+The sector's scanner has no entry in the dictionary, so we can't
+call it by name. The second file on the disk, `boot/reader.fth`,
+gives us three words we can call.
 
 | Word | What it leaves |
 |---|---|
@@ -117,8 +119,9 @@ token + drop 1 + c@
 ```
 
 Save this as `boxes.fth`. Run `python3 boot/lesson.py primitives boxes.fth`.
-In this exercise the sector still scans the program in place.
-Only the two explicit calls to `token` write into `TIB`.
+The sector's scanner and `key` share `INPUT`. When `token` reads
+`dup`, the sector resumes at the first `drop`. Only the two calls
+to `token` write into `TIB`.
 
 <details>
 <summary>Check the buffer and the stack</summary>
@@ -140,17 +143,21 @@ Soon the interpreter itself will make that next call.
 What happens if we spell `dup` as `DUP`? The lengths match.
 The first byte differs (`44` in hex for `D`, `64` for `d`).
 The sector tries to read `DUP` as a number and halts on the
-first letter. To get a message, we need a way to write one.
+first letter. We'd like Forth to tell us which name went wrong.
 
-Let the boot continue. The sector compiles a library whose word
-`interpret` takes over the reading loop. Forth builds the kernel,
-then the kernel [calls back into Forth](boot.md#what-survives-a-second-call)
-to run our file. Now `key` gets bytes from a file and `INPUT`
-holds its file number. We can finally make a **system call**, a
-request to the kernel.
+For that, let the boot go further. The sector reads the library
+until it sees `interpret` on a line by itself. That word
+[takes over the loop](control.md#who-reads-the-next-token) and
+uses `token` to read the rest of the boot text.
 
-Use `run` for that point in the boot. Here's how to give the
-kernel our answer from the first chapter.
+Forth builds the kernel. The kernel
+[calls back into Forth](boot.md#what-survives-a-second-call)
+to run our file. Now `INPUT` holds a file number and `key` gets
+bytes from that file. We can ask the kernel to print a message
+or to end the job. Each request is a **system call**.
+
+Try `run` with a name we know, `+`. We'll ask the kernel to end
+the job with our sum. Then we'll see what happens with `DUP`.
 
 ```sh
 status=0
@@ -199,5 +206,6 @@ rest of the boot messages.
 
 </details>
 
-We can now get from a name to a code address. Back at the
-sector, what happens when the name occurs [inside a definition](compiler-loop.md)?
+Spell `dup` correctly and the sector finds `0x7D4D`. In `21 dup +`
+it calls that address at once. What does it do with the same
+address [inside `: twice dup + ;`](compiler-loop.md)?

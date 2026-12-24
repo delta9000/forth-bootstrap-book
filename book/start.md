@@ -128,5 +128,6 @@ changes. Here are three ways we'll put one to the test.
 - Can the compiler [leave a jump unfinished](cc-branch.md)
   and still land on the right instruction?
 
-We can already add two copies of 21. Next, we'll
-[define a word](seed.md) that doubles a number.
+We could type `21` twice because we knew the number. Suppose
+another word leaves its answer on the stack. How can we
+[double whatever it gave us](seed.md)?

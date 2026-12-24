@@ -145,7 +145,10 @@ od -An -tx1 -j266 -N19 "$work/out"
 ```
 
 The load of 21 (`b8 15 00 00 00 99`) and the pushes come first.
-Then `e8 a9 ff ff ff` takes us backward to `twice`.
+Then `e8 a9 ff ff ff` takes us backward to `twice`. Like the
+[loop's `e9`](cc-loop.md), `e8` measures from the end of the
+instruction. It also saves that address so `twice` can return
+to the instruction that clears the argument.
 
 The `(` after `twice` leads to `cc-parse-call`.
 `cc-native-parse-args` compiles 21, emits both pushes and
@@ -197,6 +200,9 @@ gets its space back and keeps 42. You can try the next call
 in a fresh shell with just the [Bash setup](cc-first.md#set-up-the-file).
 
 ## Pass two arguments
+
+With one argument, the first value pushed was also the last.
+What lands at `ebp + 16` if we push a second value?
 
 ```c example=functions status=42
 int gap(int a, int b) { return a - b; }
@@ -316,5 +322,6 @@ last two arguments by mistake would give 61 − 5 − 5 − 7 = 44.
 
 </details>
 
-We reached `n` by adding a fixed distance to `ebp`. What if
-we need a distance that [depends on the type](cc-memory.md)?
+In `gap` we went from `a` to `b` by adding eight bytes, the size
+of one argument slot. If we put two [packs of pencils](cc-memory.md)
+side by side in memory, how far is it from one pack to the next?

@@ -10,16 +10,20 @@ after the [`ret` at `0xd7`](cc-statements.md#why-the-sign-extension-runs-twice).
 
 ## Find the first instruction
 
-The compiler builds the file in `cc-out-buf`. A byte at offset `p`
-has two addresses, each in a different process.
+Take any byte at offset `p` in the
+[226-byte reference](load.md#rebuild-the-reference).
+It has one address while Forth writes it and another when
+the kernel loads it.
 
 | When | Address of the byte |
 |---|---|
 | Forth is building the file | `cc-out-buf + p` |
 | The guest kernel has loaded the file | `0x08048000 + p` |
 
-How does the kernel know where to start? At file offset 24, the ELF
-header holds the four bytes `54 80 04 08`. Read them least
+How does the kernel know where to start? Find `get process entry
+address` under `k-load-elf` in `boot/kernel.fth`. The offset `$18`
+is 24 in decimal. At that offset in the ELF header we find
+`54 80 04 08`. Read them least
 significant byte first to get the entry address, `0x08048054`.
 Subtract the load address, `0x08048000`, and you get file offset
 `0x54`, or 84. That's the first byte after the 52-byte ELF header
@@ -51,7 +55,9 @@ The processor measures from the instruction **after the call**.
 Count four bytes from `0x91` to reach `0x95`. Subtracting
 `0x08048095` from `0x080480c0` cancels the common load address,
 so we can use offsets alone. The distance is `0xc0 − 0x95 = 0x2b`.
-The complete call is `e8 2b 00 00 00`.
+The complete call is `e8 2b 00 00 00`. Check it in the reference
+with `od -An -tx1 -j144 -N5 "$work/answer"`. Offset `0x90` is
+144 in decimal.
 
 At `0xc0` the six bytes `55 83 ec 08 89 e5` set up the
 [stack frame](cc-statements.md#why-the-sign-extension-runs-twice).
@@ -208,9 +214,10 @@ the reference and compares all 226 bytes with each result.
 
 </details>
 
-Keep the [exit instruction](#start-the-executable) in mind.
-We can now spot a compiler that always writes a load of 42.
-What should it write when [the value lives in a variable](cc-locals.md)?
+`boot/lesson.py` reports only the low byte of `ebx`. Replace
+`return 42;` with `int x = 21; return x + x;` and we'll still
+see `exit 42`. What bytes would show that `main`
+[read `x` twice](cc-locals.md)?
 
 ## Source for declarations, entry and startup
 

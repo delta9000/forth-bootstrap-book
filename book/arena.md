@@ -1,13 +1,12 @@
 # Faster words and bounded storage
 
-Both calls below give `choose` a zero in `eax`. Can it still tell
-the flags apart?
+The branches in [`choose`](control.md) take 30 of its 69 bytes.
+The C compiler uses `if,` hundreds of times. Can we shorten the
+branches and still test the whole cell?
 
-The `include` line loads the first part of the C compiler. It gives
-us a new `if,`. Keep [`choose`](control.md) unchanged and try
-`$100000000`, hexadecimal for 2³², as the first flag. A nonzero
-flag selects `H` and zero selects `i`. Predict the two letters if
-the new test sees only the low 32 bits.
+The first compiler file gives us a new `if,`. Try `$100000000`, hex for
+2³², as the first flag. Both flags have zero in `eax`. Predict
+the two letters if the new test sees only those low 32 bits.
 
 ```forth example=library status=0 output=Hi\n
 include forth/020-cc-arena.fth
@@ -170,8 +169,9 @@ the zero flag.
 
 </details>
 
-For a zero input, the old `0branch` returns to byte 48. The new
-jump goes to byte 39. **Both land on the instruction that starts
+For a zero input, `0branch` used to read an address, the start
+of `choose` plus 48. The new jump ends at byte 16 and goes forward
+23 bytes to byte 39. **Both land on the instruction that starts
 pushing 105.**
 
 <details>
@@ -476,8 +476,9 @@ seed-over code: over  here code-start !
 
 </details>
 
-What about the call to `find` already compiled into [tick](library.md)?
-Tick still calls the original address. Save that address before
+As the compiler grows, `find` has more names to search for each
+token. We can give it a faster search. But [tick](library.md)
+already calls the old address. Save that address before
 the `include`, then read the first byte there afterward. Will it
 be the same byte?
 
@@ -730,10 +731,10 @@ cc-arena-cap cc-arena-limit !
 
 ## Check the last allocation
 
-Suppose the arena holds 40 bytes. The two entries used 32. For
-small, nonnegative requests, `cc-alloc` rounds the size up to a
-multiple of eight with `7 + 8 / 8 *`. Try a request for 8 bytes,
-then one more byte. What changes if you ask for all 9 at once?
+On paper, give the arena a 40-byte limit. The two entries used
+32. For small, nonnegative requests, `cc-alloc` rounds the size
+up to a multiple of eight with `7 + 8 / 8 *`. Can we get 8 bytes,
+then one more byte? What changes if we ask for all 9 at once?
 
 <details>
 <summary>Compare the proposed totals with the limit</summary>
@@ -745,11 +746,10 @@ immediately. In that case even the first eight bytes stay unused.
 
 </details>
 
-Once both calls are patched, the compiler stops using the list.
-The entries still take up space until the arena is reset.
-How long do we need the code that speeds up `find`?
+Once both calls are patched, we can forget the list. Before
+starting the next job the kernel clears the memory that held
+the list and `fh-find`. But the jump to `fh-find` sits in the
+library.
 
-So far we've booted afresh for each exercise. What if the kernel
-clears the job's memory and [calls the same library again](boot.md)?
-Think back to the jump we found at the old address of `find`.
-Where would it take the next job?
+Where would that jump take us if the kernel
+[called the same library again](boot.md)?

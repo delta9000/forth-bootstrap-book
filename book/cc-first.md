@@ -1,20 +1,21 @@
 # An executable in 98 bytes
 
-What would you put in a file to make a program exit with 42?
+For `/seed-forth` the kernel knew where to find `enter`. For
+`/out` it reads the starting address from the file. Let's make
+the program at that address exit with 42.
 
 ```c
 int main(void) { return 42; }
 ```
 
-Suppose we already know what that line means. We can leave
-the C text on paper and write the instructions that give us
-the answer. Once the file runs, we'll teach Forth to read
-the number, then the whole line.
+Leave the C on paper for now. We'll write the instructions
+ourselves and borrow the bootstrap's file format. Once the
+program runs, we'll teach Forth to read the number, then the
+whole line.
 
-We'll build one **compiler** a few words at a time. First we'll
-borrow the bootstrap's file format and write the instructions
-ourselves. By the time `main` has a caller we'll be able to
-[compare every byte](load.md) with the compiler that builds TinyCC.
+That's the start of our **compiler**. By the time `main` has a
+caller we'll be able to [compare every byte](load.md) with the
+compiler that builds TinyCC.
 
 ## Set up the file
 
@@ -41,7 +42,10 @@ even one digit?
 build emit
 ```
 
-Expect `98` and `exit 42`. Forth has written a whole executable.
+Expect `98` and `exit 42`. The program returned 42. The build
+succeeded, so `build` returns zero to Bash. If the compiler
+stops with an error, Bash gets the compiler's status instead.
+
 The 42 is still in the compiler itself. Let's work out what
 those 98 bytes buy us.
 
@@ -101,11 +105,6 @@ The parentheses keep `set -eu` inside the function.
 or file unchanged and takes an empty input if you're at a terminal.
 That's why `build emit` won't wait for you to type.
 
-A compiler error stops the build and gives Bash the compiler's
-status. On success the helper prints the file size and the
-program's exit status. A successful build returns zero to Bash
-even when the program returns 42.
-
 </details>
 
 ## Work backward from exit
@@ -127,7 +126,10 @@ a number there. Copy the middle row and change its four-byte
 
 ## Give the instructions a home
 
-The kernel needs to know what to load and where to start.
+Our four instructions take 14 bytes. What does the kernel need
+from the other 84?
+
+It needs to know what to load and where to start.
 We'll write an **ELF** file, short for Executable and Linkable
 Format. In our file, 52 bytes describe the executable and 32
 describe the region of memory to load. The first instruction
@@ -263,5 +265,6 @@ that `"$mine"` points to the file you saved.
 For the file comparisons, [rebuild the reference](load.md#rebuild-the-reference)
 in the new directory. It takes one command block.
 
-We can run a program now. Next we'll
-[move the 42 out of the compiler](cc-input.md).
+To make this program exit with 17 we'd have to edit `42 load,`.
+Can we [read the number from a file](cc-input.md) and leave
+the compiler alone?

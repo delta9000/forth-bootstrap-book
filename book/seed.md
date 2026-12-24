@@ -1,10 +1,9 @@
 # A cell on a 32-bit machine
 
-How do you double a number without typing it twice?
-
-Replace `21 21 +` in [the first file](start.md#try-the-first-file)
-with `21 dup +`. The word `dup` copies the top value on the
-**data stack**, where we keep the numbers we're working with.
+To double the number on top of the stack, we need a second
+copy for `+`. The word `dup` makes that copy. Try it in
+[the first file](start.md#try-the-first-file). Replace `21 21 +`
+with `21 dup +` and watch the **data stack**.
 
 | After | Data stack | What changed |
 |---|---|---|
@@ -157,7 +156,8 @@ on the stack.
 
 ## Keep a value in memory
 
-How can we save a number and fetch it later? The word `state`
+The processor just saved a cell in memory and fetched it again.
+Can we do that from Forth? The word `state`
 gives the address of the first of six cells the sector sets up
 at `0x08059000` (`0x` means hexadecimal). The data stack grows
 downward from there. In this short sector exercise we can use
@@ -179,9 +179,11 @@ Before `!` the stack holds `21 A`, **address on top**. The store
 takes both, leaving the stack empty. The second line computes `A`
 again. The fetch replaces it with `21`, so `dup +` gives 42.
 
-The sector also has `c!`, which takes the same inputs as `!` and
-writes only the low byte. Can we use it to add the missing word
-`c@`, which reads a single byte?
+Soon we'll want to read the letters of `dup`. Each takes one
+byte. Use `@` to fetch the `d` and we get seven more bytes too.
+The sector has `c!`, which takes the same inputs as `!` and
+stores only the low byte. Can we use it to build the missing
+word `c@` to read one?
 
 ## Add an instruction one byte at a time
 
@@ -189,18 +191,23 @@ The first two definitions in `boot/primitives.fth` give us a way
 to write machine code. A **primitive** is a word we implement
 directly in the processor's instructions.
 
-Recall that `:` reads a name and saves work for later. We call
-that **compiling**. The first cell on the shared page, `STATE`,
-holds 1 while we compile and 0 while we run words as we read them.
+In `: twice dup + ;` the colon reads a name. Then the sector
+writes calls to `dup` and `+` for later. We call that **compiling**.
+What if we want to supply the instruction bytes ourselves?
+
+The word `state` gives us the address of a cell called `STATE`.
+It holds 1 while we compile and 0 while we run words as we read them.
 
 ```forth excerpt=boot/primitives.fth lines=3-4
 : code: : 0 state ! ;
 : c, state 16 + @ c! state 16 + dup @ 1 + swap ! ;
 ```
 
-Pick out the `:` just after `code:`. When we run `code: c@`, that
-inner colon creates the entry for `c@` and switches to compiling.
-Then `0 state !` switches back to running words as we read them.
+The first colon reads the name `code:`. The sector compiles a
+call to the second colon, just as it compiled a call to `dup` in
+`twice`. When we run `code: c@`, that call reads `c@`, creates its
+entry and switches to compiling. Then `0 state !` switches back
+to running words as we read them.
 Now `c,` can write each instruction byte. The cell at `state 16 +`
 holds `HERE`, the address of the next free byte. The first part
 of `c,` stores one byte there. The rest adds one to `HERE`.
@@ -277,10 +284,12 @@ final `ret 4` tries to run code at address 21.
 
 ## Try the extended dictionary
 
-The sector starts with eleven words. The definitions in
-`boot/primitives.fth` and `boot/reader.fth` give us all 21 the
-library needs. They include `/`, which divides the second value
-by the top one as unsigned numbers and drops the remainder.
+The sector starts with eleven words. `boot/primitives.fth` and
+`boot/reader.fth` give us all 21 the library needs. Let's use
+one of the new words to check our earlier result with 2³².
+
+The word `/` divides the second value by the top one as
+unsigned numbers and drops the remainder.
 How many copies of 2³² will we have just before the division?
 
 ```forth example=primitives stack=3
@@ -297,6 +306,5 @@ python3 boot/lesson.py primitives copies.fth
 Expect `stack 3`. We made two copies with `dup`, added a third
 and divided by the size of one copy.
 
-So far we've followed `dup` from its first instruction. Back up
-one step. How does the sector get from [the three letters
-`d u p`](reader.md) to the right address?
+We found the first instruction of `dup` at `0x7D4D` by reading
+the listing. The sector has to [find it by name](reader.md).

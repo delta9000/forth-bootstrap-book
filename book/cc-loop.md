@@ -19,10 +19,12 @@ build loop < "$work/test.c"
 Expect 356 bytes and `exit 42`. The status tells us where
 `x` ended up. To count the tests, follow the two jumps.
 
-We can use [`skip-if-zero`](cc-branch.md#skip-one-statement)
-to leave the loop. Where should we jump after the assignment?
-Save the address just before we compile the condition. That
-takes us back to the instruction that reads `x` again.
+Replace `while` with `if` on paper. The test lets us in at 40,
+the assignment leaves 41 and we fall through to `return`.
+We can keep [`skip-if-zero`](cc-branch.md#skip-one-statement)
+to leave the loop. We need one more jump after the assignment.
+Save the address just before we compile the condition so we
+can jump back to the instruction that reads `x` again.
 
 If you're typing along, remove the final `compile-file` before
 adding these definitions.
@@ -141,5 +143,6 @@ od -An -tx1 -j380 -N5 "$work/out"
 
 </details>
 
-Two jumps let us repeat a single copy of the assignment.
-What would it take to [ask another function for a value](cc-functions.md)?
+In our first loop the jump back let us run one assignment twice.
+Suppose `main` calls an earlier function to [double 21](cc-functions.md).
+Where will that function find 21, and how will it get back to `main`?

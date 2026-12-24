@@ -1,7 +1,8 @@
 # Where does x keep its value?
 
-There's only one `x` to store. How many times will the processor
-have to find its address?
+The old `main` needed no space for locals. Give it one number
+to keep. How many times will it have to find that number's
+address?
 
 ```c example=compiler status=42
 int main(void) { int x = 21; return x + x; }
@@ -12,7 +13,9 @@ Predict how many copies of `8d 45 f8` you'll see. Those three
 bytes find the address of `x`.
 
 Use the [Bash setup](cc-first.md#set-up-the-file) and save the C
-above in `"$work/test.c"`.
+above in `"$work/test.c"`. Start reading at offset 200 (`0xc8`).
+That's the [size field](cc-program.md#finish-a-call-after-writing-it)
+where we saw four zeros.
 
 ```sh
 build locals < "$work/test.c"
@@ -149,7 +152,7 @@ compile-file
 ```
 
 Test your own version with `build < "$work/test.c"`, then repeat
-the [byte check](#where-does-x-keep-its-value).
+only the `od` line from the [byte check](#where-does-x-keep-its-value).
 
 After the four bytes for the frame size comes the first
 `8d 45 f8`. It puts the address of `x` in `eax`. The last
@@ -219,6 +222,7 @@ in `y` stays 21, so the status is 47.
 
 </details>
 
-We found the same slot three times even as the stack moved.
+In the original `x + x` program we found the same slot three
+times even as the stack moved.
 What if an [`if` block](cc-branch.md) declares another `x`?
 Which slot will we read inside the block, and which one after it?

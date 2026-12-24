@@ -1,10 +1,8 @@
 # Read a number
 
-Let's move the 42 out of the compiler. Pipe `42` into `build`,
-then `17`. Both digits change. How many bytes of the instruction
-will change?
-
-After the [Bash setup](cc-first.md#set-up-the-file), try both.
+After the [Bash setup](cc-first.md#set-up-the-file), pipe `42`
+into `build digits`, then `17`. Both digits change. How many
+bytes of the instruction will change?
 
 ```sh
 printf 42 | build digits
@@ -104,9 +102,10 @@ for overflow or handled signs.
 
 ## Read just enough
 
-In C we **need** that semicolon. The bootstrap's **lexer** groups
-characters into **tokens**. The two digits make one token and
-the semicolon makes another.
+Leave `digits` as it is. In C we **need** that semicolon. We'll
+borrow the bootstrap's **lexer** to group characters into
+**tokens**. The two digits make one token and the semicolon
+makes another.
 
 ```c
 int main(void) { return 42; }
@@ -164,8 +163,8 @@ reuse those cells. **Read the kind first.**
 | `42` | `tk-num` | `tok-num` holds 42. |
 | `;` | `tk-punct` | `tok-num` now holds 59, the ASCII code for `;`. |
 
-We can read 42 and leave the semicolon for its own turn.
-How do we [require that semicolon in the right place](cc-return.md)?
+On paper, try `return 59;`. Two tokens in a row put 59 in
+`tok-num`. How can we [tell which one ends the statement](cc-return.md)?
 
 ## Source for input, preprocessing and tokens
 

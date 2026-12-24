@@ -1,8 +1,6 @@
 # Give main a caller
 
-If `main` gives 42 back to its caller, who makes the exit call?
-Predict the status we'll see when we take the exit instructions
-out of `main`.
+If `main` returns 42 to a caller, who asks the kernel to exit?
 
 After the [Bash setup](cc-first.md#set-up-the-file), try the
 version with a caller.
@@ -15,9 +13,8 @@ Expect **226 bytes** and `exit 42`. Keep `"$work/out"` for the
 byte check below.
 
 Our nine exit bytes now belong to a small **entry routine**.
-It calls `main`, waits for the result in `eax` and hands that
-result to the kernel. Follow the call down to `main` and back up
-to the instruction just after the call.
+Its `call` saves the address of the next instruction on the C
+program's stack. The result travels separately, in `eax`.
 
 ```text
 entry    call main        ← save the address of the next instruction
@@ -70,11 +67,13 @@ include cc/119-cc-runtime.fth
 `int main`, then emits an **epilogue**, the instructions
 that restore the caller's stack and return.
 
-`main,` remembers the address of the next instruction in
-`cc-main-vaddr`, so we can fill in the call later. Its
-**prologue** sets up the stack. Zero says we need no
-space for local variables yet. The last line emits a
-fallback return of zero. Our explicit return will skip it.
+During compilation `main,` saves the start address of `main` in
+`cc-main-vaddr` so we can fill in the call. When the program
+runs, the processor saves a different address so it can get back.
+
+The **prologue** sets up the stack. Zero says we need no space
+for local variables yet. The last line emits a fallback return
+of zero. Our explicit return will skip it.
 
 ## Put the caller first
 
@@ -271,11 +270,9 @@ off the stack and resumes the caller with 42 still in `eax`.
 
 </details>
 
-**Next time**, keep the 226 bytes in `"$work/out"` and
-[compare the files](load.md). If you've opened a new shell,
-repeat the setup and the opening `build main` command first.
-Will the different timing of the semicolon check change a
-single byte?
+Our compiler checked `;` before writing the return. The full
+compiler wrote the return first. Did that difference change a
+single byte? Keep `"$work/out"` so we can [compare the files](load.md).
 
 ## Source for statements and return
 

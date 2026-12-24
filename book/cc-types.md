@@ -24,12 +24,13 @@ version, use `build` without the name in both lines.
 )
 ```
 
-Both files have 99 bytes and exit with 42. Even `cmp` stays
-silent. This step passes only the number to the instruction
-writer. To see why the letters matter, we'll need an operation
-that depends on the type.
+`cmp` stays silent. Both files have 99 bytes and exit with 42.
 
 </details>
+
+With `build pair`, both spellings give us the same six bytes
+of instructions and the same eight-byte value in `edx:eax`.
+If the load can't tell us which type we have, what can?
 
 ## Where do the letters go?
 
@@ -64,9 +65,9 @@ suffix, 42 fits a signed 32-bit `int`. The suffix `LL` selects
 | `return 42;` | `int` | `int` |
 | `return 42LL;` | `long long` | `int` |
 
-Could we divide `84LL` by 2 with an instruction for two
-32-bit integers? The values fit. But in `84LL / 2` the left
-operand is a `long long`. C converts the right operand to
+Compare `84 / 2` with `84LL / 2`. The loads are identical.
+Are both divisions of type `int`? In the second expression
+the left operand is a `long long`. C converts the right operand to
 `long long` before the division. Even though `main` returns
 `int`, that conversion back to `int` comes **after** the division.
 
@@ -104,10 +105,9 @@ Multiply 15 by 65,536 and add zero pointer levels to get
 
 </details>
 
-For `42`, keep two numbers straight. The type code is
-`0x00020000`. The value is 42. The [expression parser](cc-expressions.md)
-must remember the first while generating code for the second.
-We'll put that rule to work when we reach the division sign.
+When the [expression parser](cc-expressions.md) sees `/` in
+`84LL / 2`, it needs the type of `84LL`. Reading 2 will reuse
+the same cells. What must we save before we read on?
 
 ## Source for types and symbols
 

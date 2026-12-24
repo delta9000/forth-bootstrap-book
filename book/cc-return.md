@@ -1,8 +1,8 @@
 # Recognize a return statement
 
-`digits` stops at the `i` of `int`. Give the new compiler a
-whole line of C. Will the extra text make the executable
-any bigger?
+`digits` stops at the `i` of `int`. Let's teach the compiler
+what to expect all the way to the closing brace. Will the
+extra text make the executable any bigger?
 
 Try it after the [Bash setup](cc-first.md#set-up-the-file).
 
@@ -27,9 +27,13 @@ The spaces above separate tokens. The lexer can read
 
 ## Ask for one token
 
-The [lexer](cc-input.md#read-just-enough) gives us one token
-each time we call `cc-next-token-keep`. Suppose we expect a
-semicolon. Could a programmer slip the number `59` past us?
+If you're typing along, remove the last line, the one
+starting with `read-source start-file decimal`. Keep the
+definitions. We'll reuse `read-source` and `require`, and let
+the [lexer](cc-input.md#read-just-enough) take over from `decimal`.
+
+Each call to `cc-next-token-keep` gives us one token. Watch what
+`punct` checks before it looks at the value.
 
 ```forth step=literal
 include cc/050-cc-lex.fth
@@ -79,15 +83,15 @@ defer expression
   exit-code, finish-file ;
 ```
 
-Tick takes the execution token of `number,` and `is` installs
-it in `expression`. Each time `result,` calls
-[`expression`](control.md#who-reads-the-next-token), it gets the
-current action. For now that action checks for a number and
-passes its value to `load,`.
+Tick finds the code address of `number,`. The word `is` installs
+it as the action of [`expression`](control.md#who-reads-the-next-token)
+so we can keep `result,` when the action changes.
 
-`open-main` gets us through the opening brace. `result,`
-handles everything inside. `close-main` demands a closing
-brace and the end of the input.
+In `return 42;`, `keyword` consumes `return`. Then `number,` reads
+42 and writes `b8 2a 00 00 00`. Only now does `punct` check for
+`;`. If that check fails we never reach `finish-file`, so the
+bytes stay in the buffer. Even after `;`, `close-main` demands
+a closing brace and the end of the input.
 
 ```forth run=literal
 simple

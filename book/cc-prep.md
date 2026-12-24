@@ -1,8 +1,9 @@
 # Put the sources together
 
-When we define `ANSWER`, `VALUE` has no definition yet.
-Can these three lines produce exactly the same file as writing
-`return 42;` directly?
+Before we split the source into two files, try moving one
+number out of `main`. When we define `ANSWER`, `VALUE` has no
+definition yet. Can these lines produce exactly the same file
+as writing `return 42;` directly?
 
 ```c example=compiler status=42
 #define ANSWER VALUE
@@ -77,10 +78,12 @@ we give it, so use `--include` to put the header beside
 )
 ```
 
-Another `226` and a silent match. `cc-prep-source-name` saved
-the path to `/src/input.c`. For a name in double quotes the
-preprocessor looks beside that file first, so it finds
-`/src/values.h`.
+Another `226` and a silent match. The option `--include` puts
+`values.h` beside `/src/input.c`.
+The line `#include "values.h"` tells the preprocessor when to
+read it. The quotes tell it to look beside the source file
+first, using the path saved by `cc-prep-source-name`. When it
+returns to `input.c`, it remembers that `VALUE` means `42`.
 
 ## Hand the job back to the bootstrap
 
@@ -131,10 +134,13 @@ The three pointers start at 1000, 1004 and 1008.
 
 </details>
 
-The [TinyCC job](tinycc.md) also runs the preprocessor.
-It follows the includes from `tinycc/direct-input.c` through
-`tinycc/mes-libc.c` to the startup code we just read.
-Then the same Forth words compile those two additions.
+In `tinycc/direct-input.c` the preprocessor reads `mes-libc.c`
+before `tcc.c`. Through `mes-libc.c` it reaches the `main` we
+just read. Immediately after its closing brace comes
+`#define main __native_main`.
+
+TinyCC has its own `main` in `tcc.c`. [Which one will the entry
+routine call?](tinycc.md)
 
 <details>
 <summary>After the boot, find both multiplications in TinyCC</summary>

@@ -1,11 +1,12 @@
 # Writing a word into the dictionary
 
-Can we start a word by returning to it?
+**Tick** (`'`) reads a name and finds its code. Its whole body
+is `token find`. Its partner, `execute`, runs the word at the
+address tick found.
 
-Keep [`twice`](compiler-loop.md) and give 21 a name of its own.
-`21 constant half` defines a word that pushes 21. On the last
-line, tick (`'`) reads a name and calls `find`. Stop just before
-`execute`. Do we have 21 on the stack yet?
+Try them on a word called `half`. The line `21 constant half`
+defines it to push 21. Stop just before `execute` on the last
+line. What's on the stack?
 
 ```forth example=library status=42
 : twice dup + ;
@@ -14,9 +15,9 @@ line, tick (`'`) reads a name and calls `find`. Stop just before
 ```
 
 Save this as `half.fth` and run `python3 boot/lesson.py run half.fth`.
-The kernel calls the Forth that built it. Its library is already
-in memory. Use `echo $?` to see the status that `die` passes to
-the kernel.
+The library is already in memory. We define `twice` again because
+this job starts with a fresh boot. The word `die` ends the job with the
+top cell as its status. Check it with `echo $?`.
 
 <details>
 <summary>Trace the last line from the quote to the exit</summary>
@@ -28,10 +29,9 @@ number for `syscall6`. Expect silence and status **42**.
 
 </details>
 
-The library lets us separate lookup from execution. Tick
-reads the next name and leaves its [execution token](reader.md#follow-the-links)
-(`xt`), the address of its code. We can keep that address as long
-as we like before handing it to `execute`.
+An [execution token](reader.md#let-a-word-read-the-next-name)
+(`xt`) points to code. The name in the buffer can change and we
+can still call the code.
 
 Tick has a two-word body, `: ' token find ;`. Could we replace
 `' half` with `token half find`? Think back to the
@@ -124,9 +124,9 @@ reads `die`, and the exit status is still 42.
 
 ## Where the next byte goes
 
-What instructions did `constant` put at the address of `half`?
-One of them loads 21 into `eax`. Its first byte is hex `B8`, or
-184 in decimal. Follow that byte into the dictionary.
+How did `constant` put 21 in the body of `half`? The instruction
+that loads 21 into `eax` starts with hex `B8`, or 184 in decimal.
+Follow that byte into the dictionary.
 
 Think of `HERE` as a C pointer `unsigned char *p` to the first free
 dictionary byte. Then `here-addr` gives us `&p` and `here` runs
@@ -520,11 +520,14 @@ the start of the code. Its length stays 21 bytes.
 `half` always pushes 21. What could a word push if we wanted to
 choose among three prices?
 
-`create prices` defines a word that pushes the address of the
-first byte after its code. Call that address `P`. That's where
-`here` points when `create` finishes. A comma on its own is a
-word. Each `,` takes a value from the stack, stores a full cell
-at `here` and advances `HERE` by eight bytes.
+`create prices` uses the same 21-byte pattern as `constant`.
+This time the value it pushes is an address, `P`. Add 21 to
+the start of the code and you get `P`, the first free byte
+after the return. That's where we can put our first price.
+
+A comma on its own is a word. Each `,` takes a value from the
+stack, stores a full cell at `here` and advances `HERE` by eight
+bytes.
 
 ```forth example=library status=9
 create prices  6 ,  9 ,  20 ,

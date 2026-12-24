@@ -1,11 +1,11 @@
 # Where the two builds agree
 
-Our one-line C program takes **226 bytes**. The first TinyCC takes
-**975,624 bytes**. In both files the call to `main` starts at
-**`0x90`**. How can the call stay put when `main` moves?
+The startup code has a `main`. So does TinyCC. Let's try the
+same arrangement in a program we can trace by hand.
 
-Try it on paper with one extra function before `main`. Then we'll
-find the call at that same offset in TinyCC.
+Our one-line program takes **226 bytes**. The first TinyCC takes
+**975,624 bytes**. In both files the call to `main` starts at
+**`0x90`**. Which bytes change when we move `main`?
 
 ## Move main by one function
 
@@ -222,12 +222,12 @@ tcc-main
 
 ## The first job on the full disk
 
-We've seen the file Forth writes on its **last** job. To see how
-the guest gets there, go back to the first job.
+Compiling TinyCC is Forth's **last** job. Who prepares the
+sources and asks Forth to compile them?
 
-Return to [the kernel that Forth built](boot.md#one-word-on-both-sides-of-the-kernel).
-On the short disk, the kernel ran `/answer.fth` twice. On the full
-disk it reads these two commands instead.
+On the short disk [our kernel](boot.md#one-word-on-both-sides-of-the-kernel)
+ran `/answer.fth` twice. On the full disk it reads these two
+commands instead.
 
 ```text
 /seed-forth /boot/start.fth
@@ -323,9 +323,9 @@ The tools check, unpack and prepare three source archives. On
 **job 15**, Forth compiles TinyCC (`tcc-0.9.26-1147-gee75a10c`)
 with the Mes library. The result is the 975,624-byte `tcc-mes`.
 
-**Pause at job 15.** We have a working C compiler. When you
-[pick up here](#compare-the-right-files), ask which compiler
-builds the next one and whether `runs` will change again.
+Forth has built a working TinyCC. If we let TinyCC rebuild
+itself, how long will the choice of the first compiler leave
+a trace in the files?
 
 ## Compare the right files
 
@@ -488,6 +488,25 @@ six files it needs against the published digests, then puts them
 and the C source on a fresh exercise disk. TinyCC links our
 functions with the startup files and libraries. The guest kernel
 runs the result. Look for `guest TinyCC: twice(21) exited 42`.
+The test script itself exits with zero when the check passes.
+
+<details>
+<summary>Find the exit instructions on the disk</summary>
+
+The seventh export is `/usr/lib/mes/crt1.o`. Its 28-byte record
+header starts at disk offset 2,670,130. Check the name and size
+with `od -An -tc -j2670130 -N28 build-out/boot/tinycc/disk.img`.
+
+The object starts at 2,670,158. Its code starts 52 bytes in.
+The call to `main` starts another `0x34` bytes in and takes five
+bytes. That puts the next instruction at
+2,670,158 + 52 + 52 + 5 = **2,670,267**.
+
+Run `od -An -tx1 -j2670267 -N9 build-out/boot/tinycc/disk.img`.
+Compare the result with the [exit instructions](cc-first.md#work-backward-from-exit)
+in our first executable.
+
+</details>
 
 <details>
 <summary>How does Forth start TinyCC with eleven arguments?</summary>
@@ -615,10 +634,12 @@ live-bootstrap published.
 Back to [our first question](start.md). Where did the system
 call go? In the 226-byte program, `main` returned to
 [`0x95` in the entry routine](cc-program.md#start-the-executable).
-That routine handed 42 to the kernel. We could move `main` and still
-come back to the same place.
+In our last program it returns to `_start` in `crt1.o`, one of
+the files TinyCC linked in.
 
-In our last program, the startup code and C library that TinyCC
-linked in handle the exit. All `main` has to do is return the
-value of `twice(21)`. The program exits with **42**. The test
-script receives that number and exits with zero to report success.
+Just after the call to `main`, at offset `0x39` in the code,
+are the [nine bytes we wrote by hand](cc-first.md#work-backward-from-exit).
+`89 c3` moves the result of `twice(21)` from `eax` to `ebx`.
+`b8 01 00 00 00` puts 1 in `eax`. At `cd 80` the kernel gets
+the same request we made in [Forth with `syscall6`](reader.md#crossing-into-the-kernel).
+Exit with **42**.

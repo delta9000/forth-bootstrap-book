@@ -10,14 +10,14 @@ int main(void) { return 42; }
 
 ## Try it
 
-Have you just run `build main` on that line?
-Keep `"$work/out"`. It holds your compiler's answer.
+Stay in the shell where you ran `build main` (or plain `build`
+with your own definitions). Keep `"$work/out"`. It holds your
+compiler's answer.
 
 <details>
-<summary>Recreate the first file after a break</summary>
+<summary>Recreate the first file in a new shell</summary>
 
-Repeat the [Bash setup](cc-first.md#set-up-the-file).
-Then run just this step.
+Repeat the [Bash setup](cc-first.md#set-up-the-file) once and run this step.
 
 ```sh
 printf '%s\n' 'int main(void) { return 42; }' | build main
@@ -30,10 +30,9 @@ use plain `build` to run your own version of this step.
 
 ## Rebuild the reference
 
-Give the bootstrap's compiler the same line. This time,
-keep the result as `"$work/answer"`. You can run this block
-after the [Bash setup](cc-first.md#set-up-the-file) whenever
-a later chapter needs the reference.
+In the same shell, give the bootstrap's compiler the same line.
+We'll save its answer beside ours in `"$work/answer"`. To rebuild
+just the reference later, this block and the Bash setup are enough.
 
 ```sh
 (
@@ -153,11 +152,17 @@ tool-main
 ```
 
 The first `tool-main` names the word we're defining. The last
-`tool-main` runs it. Only now does `cc-load-files` read `/src/input.c`.
-The driver preprocesses the input, prepares storage and writes
-the ELF headers. Once `cc-native-program` generates the code and
-`cc-finalize-globals` finishes the data, `cc-finalize-elf` can fill
-in the sizes. `tool-write-output` writes `/out`. `bye` ends the job.
+`tool-main` runs it. Compare it with our
+[`compile-file`](cc-statements.md#put-the-caller-first).
+We read `/input` and called `main,` once. Here `cc-load-files`
+reads `/src/input.c`. After preprocessing, `cc-native-program`
+can read one declaration after another.
+
+Both compilers write the same entry routine and patch its call
+to `main`. Checking a semicolon writes no bytes, so moving that
+check makes no difference on this input. Once `cc-finalize-globals`
+finishes the data, `cc-finalize-elf` fills in the sizes.
+`tool-write-output` writes `/out`. `bye` ends the job.
 
 <details>
 <summary>Source for the compiler load order</summary>
@@ -231,5 +236,6 @@ tool-main
 
 </details>
 
-We can now follow every byte of the return. How did the
-[call find its destination](cc-program.md)?
+Keep `"$work/answer"`. We know the two files agree. Can we
+[follow the call to `main` and back](cc-program.md) and see
+how much of the answer reaches our screen?

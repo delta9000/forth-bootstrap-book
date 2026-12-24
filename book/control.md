@@ -1,7 +1,9 @@
 # Branches and the outer interpreter
 
-The interpreter runs `if,` on the first line. The number it needs
-to make a decision won't arrive until the second. How can that work?
+The library makes a **branch** by returning partway through
+a word. The interpreter runs `if,` on the first line below.
+The value that decides where to go arrives on the second.
+How can that work?
 
 Predict the two letters. Each call to `choose` takes one cell, the
 **flag**. A nonzero flag selects 72 (`H`) and zero selects 105 (`i`).
@@ -138,7 +140,9 @@ and puts the chosen address on the return stack.
 
 ## Add up the prices
 
-Let's add the first two entries in [our price table](library.md#read-a-table).
+What if one path takes us back to the test? Then we can
+repeat a calculation. Let's add the first two entries in
+[our price table](library.md#read-a-table).
 The word `total` takes a count from 0 to 3. Stay in that range
 because the table has no bounds check.
 
@@ -161,15 +165,15 @@ create prices 6 , 9 , 20 ,
 Run `python3 boot/lesson.py run total.fth` and check
 `echo $?`. The sum alone can't tell you the order.
 
-The loop keeps two cells, **sum** and **count**, with the count
-on top. `0 swap` sets them up. Three immediate words compile the
-loop. Here's what happens when `total` runs.
+At compile time `begin,` saves the address where the test will
+start. Like `if,`, `while,` leaves a fixup for a branch. The word
+`repeat,` writes the jump back to the test and patches the exit
+to land on `drop`.
 
-- `begin,` marks the start of the test. `dup` copies the count.
-- The test compiled by `while,` consumes that copy. Zero takes
-  us past `repeat,` to `drop`, which removes the original count.
-- Otherwise we run the body. The jump compiled by `repeat,`
-  takes us back to `dup`.
+When `total` runs, `0 swap` leaves the sum and the count, with
+the count on top. The test consumes a copy made by `dup`.
+A zero takes us to `drop`, which removes the original count.
+Otherwise the body adds a price and we go back to `dup`.
 
 We need the index twice, once to read a price and once as the
 next count. Watch which copy of 1 survives the first pass.
@@ -332,7 +336,9 @@ stack. `state @ 0=` tests whether the mode is zero. If the word
 is immediate or we're in interpret mode, `execute` runs it now.
 Otherwise `call,` writes a call for later.
 
-What happens if we write a word that needs to read the next token?
+Suppose we want to write `H` in the definition of `choose`
+instead of looking up its character code, 72. Who gets to
+read `H` if the loop is compiling calls for later?
 
 <details>
 <summary>Source for data addresses, deferred words and literal emission</summary>
@@ -543,10 +549,9 @@ interpret
 
 ## Give the compiler a new word
 
-Let's write `glyph, H` in `choose` so we can see which letter each
-path selects. The word `char` reads the next token and pushes its
-first byte. Then `compile-literal` takes that value and writes the
-code to push it later.
+Replace `72` with `glyph, H`. Inside `glyph,` the word `char`
+reads the next token and pushes its first byte. Then
+`compile-literal` writes the code to push that value later.
 
 Who reads `H` in this first attempt? Save the job as `glyph.fth`
 and run `python3 boot/lesson.py run glyph.fth`.
@@ -738,10 +743,13 @@ immediate
 
 ## Crossing a file boundary
 
+We'll try a faster `if,` in `choose.fth`. Its definition lives in
+another file. How can Forth read that file and then pick up where
+it left off in `choose.fth`?
+
 Before the kernel starts, [`key`](reader.md#let-a-word-read-the-next-name)
-reads from memory. Now `choose.fth` might want to read another
-file and resume where it left off. How do we change the source
-of the bytes without changing `token`?
+reads from memory. Can we change where it gets the bytes and
+keep `token` as it is?
 
 The library's `file-key` knows how to read a file and return to the
 previous one. Defining another `key` would leave the call inside

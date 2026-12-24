@@ -1,8 +1,10 @@
 # Build an expression parser
 
-In `50 - 2 * 4` the parser sees the minus sign first. How
-can it tell that the subtraction has to wait? Predict the exit
-status if we subtract first, then if we multiply first.
+The parser must remember the type on the left of `/` while
+it reads the right side. It also needs to know when the right
+side is complete. In `50 - 2 * 4`, can we subtract as soon as
+we see 2? Predict the status if we subtract first, then if we
+multiply first.
 
 After the [Bash setup](cc-first.md#set-up-the-file), try the
 finished parser.
@@ -50,10 +52,10 @@ include cc/100-cc-expr.fth
   tok-num @ cc-emit-mov-edx:eax-int ;
 ```
 
-`atom` improves on `pair,` by recording the type before writing
-the load. `cc-mark-typed-value` marks the result as a value and
-takes a type and a descriptor. The descriptor is zero because
-this number has no fields.
+For `84LL`, `cc-mark-typed-value` records `0x000f0000` in
+`cc-last-expr-type`. It also marks the result as a value. The
+descriptor is zero because the number has no fields. The load
+writer gets just 84, as it did in `pair,`.
 
 ## Decide who gets the next token
 
@@ -106,9 +108,9 @@ to this level. The row tells us which instructions to emit.
 
 `dup` lets the loop test the address and keep a copy. At `*`,
 `>r` saves the address on Forth's return stack. We must keep
-the left operand too. `cc-save-left` saves its type information
-in Forth and writes instructions to save its value when the C
-program runs.
+the left operand too. `cc-save-left` keeps its type information
+on Forth's data stack and writes `52 50`. When the C program
+runs, those two bytes push `edx` and `eax` onto its own stack.
 
 <details>
 <summary>See what we saved just before reading 4</summary>
@@ -339,10 +341,10 @@ the difference.
 
 </details>
 
-**Next time**, start with [Give main a caller](cc-statements.md)
-and its one-line program. You can leave the output file empty.
-The next build will replace it. Watch where the 42 goes when
-`main` returns.
+In `build math`, `return 42;` gives us a load followed by
+`exit-code,`. The program goes straight from computing 42 to
+asking the kernel to exit. How can `main` [return that value
+to a caller](cc-statements.md)?
 
 ## Source for expressions
 

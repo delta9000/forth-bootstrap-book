@@ -1,15 +1,16 @@
 # When does a word run?
 
-Which line makes the sector look up `dup`? Which line copies 21?
-
-Return to [your first definition](seed.md#give-the-work-a-name).
-Save just these two lines as `twice.fth`. Run
-`python3 boot/lesson.py sector twice.fth`.
+Take [your first definition](seed.md#give-the-work-a-name) back
+to the bare sector. Which line makes the sector look up `dup`?
+Which line copies 21?
 
 ```forth example=sector stack=42
 : twice dup + ;
 21 twice
 ```
+
+Save just these two lines as `twice.fth`. Run
+`python3 boot/lesson.py sector twice.fth`.
 
 <details>
 <summary>Check when the copy happens</summary>
@@ -108,8 +109,9 @@ in the same 28 bytes.
 
 ## A name gets the first chance
 
-Back in `twice.fth`, add just one line. Will the last line
-still give the same answer?
+The call to `dup` is fixed. What about the 21 we pass it?
+Add a definition between the two lines of `twice.fth`.
+Will the last line still give the same answer?
 
 ```forth example=sector stack=18
 : twice dup + ;
@@ -145,11 +147,12 @@ saves the old top. Then `B8 09 00 00 00` loads 9 into `eax` and
 
 ## What the loop must leave alone
 
-Go back to the original two lines. What keeps `twice` from
-doubling its own address? In `boot/sector.s`, `next` saves the
-top cell before the scanner borrows the registers. On a match
-`run` has the code address in `ebx`. It restores the saved cell
-before calling the word.
+Back in the original two lines, the loop must keep 21 safe
+while it finds `twice`. Where does the number wait?
+
+In `boot/sector.s`, `next` saves the top cell before the scanner
+borrows the registers. On a match `run` has the code address
+in `ebx`. It restores the saved cell before calling the word.
 
 | Step | Top of the data stack |
 |---|---|
@@ -164,8 +167,10 @@ The library's `interpret` has the same obligation. It uses
 own results before the call**. But a word can leave an address
 on the stack on purpose. Does the data at that address survive too?
 
-Let the boot reach the kernel. In both files below, `token` reads
-`hello` and leaves `1 TIB 5` on the stack. The first system call
+Switch to `run`. Now the library uses `token` to read each
+word at the top level. Our code can call `token` too. In both
+files below it reads `hello` and leaves `1 TIB 5` on the stack.
+The first system call
 [writes five bytes](reader.md#crossing-into-the-kernel) from `TIB`.
 The second uses the byte count as the exit status.
 
@@ -203,9 +208,7 @@ another token before the write. Both files exit with status 5.
 
 </details>
 
-The stack holds an address and a count. The letters live in a
-buffer that the next call to `token` can overwrite.
-
-Keep just `: twice dup + ;` for the [library](library.md).
-This time we'll stop just after `find`. With a code address on
-the stack, how can we run the word?
+Inside `echo` we can use the letters before the loop gets
+another turn. We can use the same trick to look up a name.
+Read it with `token` and call `find` straight away. Once we
+have the [code address on the stack](library.md), how can we run the word?

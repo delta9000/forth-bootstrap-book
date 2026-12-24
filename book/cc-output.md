@@ -1,7 +1,9 @@
 # Six bytes to load 42
 
-The old load took five bytes. Now we want to put 42 in
-two registers. Where does the sixth byte go?
+In `50 - 2 * 4`, loading 2 will overwrite the 50 in `eax`.
+We want to save the left operand the same way whether it's
+an `int` or a `long long`. We'll use two registers. What goes
+in the second one for 42?
 
 After the [Bash setup](cc-first.md#set-up-the-file), look at
 the first six bytes of instructions.
@@ -113,7 +115,10 @@ simple
 
 If you're typing along, repeat the opening example with
 `build` in place of `build pair`. The run line is unchanged.
-`finish-file` already adjusts both sizes for the extra byte.
+Both `number,` and `pair,` read 42 and leave `;` for `result,`.
+The extra `99` at offset 89 moves the nine exit bytes to offset
+90. They still take the status from `eax`. That gives us
+84 + 6 + 9 = 99 bytes. `finish-file` updates both sizes.
 
 What if the number ends in two letters, as in `42LL`? Let's
 [find out what the lexer keeps](cc-types.md).

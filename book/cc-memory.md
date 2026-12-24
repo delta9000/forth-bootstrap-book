@@ -103,8 +103,9 @@ result is 2 + 0 − 1 = 1.
 
 </details>
 
-The array grows toward higher addresses, so the second pack
-starts in slot 0 at `ebp − 8`. Its price is at `ebp − 4`.
+In our example `ebp − 16` is 1000. Add eight to reach the second
+pack in slot 0 at 1008 (`ebp − 8`). Add four more to reach its
+price at 1012 (`ebp − 4`).
 The next local, `p`, gets slot 2 at `ebp − 24`.
 
 ## Take one step and pick a field
@@ -128,7 +129,9 @@ the instruction writer.
 ```
 
 The second branch writes the shift we saw at the start.
-Adding 8 to 1000 gives `p` the value 1008.
+The program stores 1008 in `p`'s slot at `ebp − 24`. To find
+`p->price`, do we add four to the address of the slot or to
+the number stored there?
 
 `*p` names the pack at that address. The arrow in `p->price`
 is shorthand for `(*p).price`. Here's how `cc-parse-postfix-field`
@@ -203,5 +206,6 @@ offset of 1.
 
 </details>
 
-We have a compiler for one buffer of C. How can we
-[put several files together](cc-prep.md)?
+We gave the compiler `struct Pack` and `main` in one file.
+TinyCC keeps its startup code and compiler in separate files.
+How do we [give the lexer one buffer](cc-prep.md)?
