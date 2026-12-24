@@ -12,7 +12,7 @@ import tempfile
 from typing import NamedTuple
 
 from steps import programs
-from edition import LIBRARY, SOURCE, fences, published_files
+from edition import SOURCE, fences, published_files
 
 
 def examples(blocks):
@@ -21,13 +21,22 @@ def examples(blocks):
         if not tag.startswith("example="):
             continue
         kind = tag[8:]
+        if kind in {"sector", "primitives"}:
+            if (lang != "forth" or not body.strip() or len(args) != 1
+                    or not re.fullmatch(r"stack=\d+(,\d+)*", args[0])):
+                raise ValueError(f"{where}: expected the stack after a Forth exercise")
+            yield where, kind, body, {"stack": args[0][6:]}
+            continue
         if {"seed": "forth", "library": "forth", "compiler": "c", "functions": "c"}.get(kind) != lang:
             raise ValueError(f"{where}: unknown example or language {info}")
         metadata = " ".join(args)
-        if kind == "functions" and not re.fullmatch(r"status=\d+", metadata):
-            raise ValueError(f"{where}: functions exercises require just an exit status")
-        if not (re.fullmatch(r"status=\d+( (output=\S+|hex=(?:[0-9a-fA-F]{2})+))?", metadata)
-                or kind == "compiler" and re.fullmatch(r"error=[1-9]\d* line=[1-9]\d*", metadata)):
+        if kind == "compiler":
+            pattern = r"status=\d+|error=[1-9]\d* line=[1-9]\d*"
+        elif kind == "functions":
+            pattern = r"status=\d+"
+        else:
+            pattern = r"status=\d+( (output=\S+|hex=(?:[0-9a-fA-F]{2})+))?"
+        if not re.fullmatch(pattern, metadata):
             raise ValueError(f"{where}: invalid example expectations {metadata}")
         expect = dict(item.split("=", 1) for item in args)
         if not body.strip() or int(expect.get("status", expect.get("error"))) > 255:
@@ -35,9 +44,11 @@ def examples(blocks):
         yield where, kind, body, expect
 
 
-def run(argv, *, status=0, out=b"", err=b""):
+def run(argv, *, status=0, out=b"", err=b"", image=None):
     result = subprocess.run(argv, cwd=SOURCE, stdin=subprocess.DEVNULL,
                             capture_output=True, timeout=180)
+    if image is not None and image.exists():
+        out = f"{image.stat().st_size}\n".encode() + out
     got = result.returncode, result.stdout, result.stderr
     if got != (status, out, err):
         raise ValueError(f"expected status/stdout/stderr {(status, out, err)!r}, got {got!r}")
@@ -54,32 +65,30 @@ def diagnostic(expect):
 
 
 def check_example(where, kind, body, expect, runner):
-    image = None
     with tempfile.TemporaryDirectory() as folder:
         job = Path(folder) / ("job.c" if kind == "compiler" else "job.fth")
         job.write_bytes(body.encode())
-        command = [*runner, "./seed-forth"]
-        if kind != "seed":
-            command.append(LIBRARY)
+        if kind in ("sector", "primitives"):
+            cells = expect["stack"].replace(",", " ")
+            run([*runner, kind, job], out=f"stack {cells}\n".encode())
+            return
         if kind == "compiler":
             program = Path(folder) / "answer"
-            command.extend(["tests/cc/job.fth", program, job])
+            command = [*runner, "cc", job, "-o", program]
             if "error" in expect:
                 refusal = diagnostic(expect)
                 run(command, status=refusal.code, err=refusal.stderr)
                 if program.exists():
                     raise ValueError("refused input left an output file")
                 return
-            run(command)
+            run([*command, "--run"], image=program, out=f"exit {expect['status']}\n".encode())
             image = program.read_bytes()
             check_trace(where.split(":")[0], image)
-            command = [*runner, program]
-        else:
-            command.append(job)
+            return image
         out = (bytes.fromhex(expect["hex"]) if "hex" in expect
                else expect.get("output", "").replace(r"\n", "\n").encode())
+        command = [*runner, "./seed-forth" if kind == "seed" else "run", job]
         run(command, status=int(expect["status"]), out=out)
-    return image
 
 
 def check_trace(page, image):
@@ -142,8 +151,10 @@ def required_cases(cases):
     required = Counter(
         (page + ".md", kind, "status")
         for kind, pages in (
-            ("seed", ["start"] + ["seed"] * 3 + ["reader"] + ["compiler-loop"] * 5),
-            ("library", ["library"] * 4 + ["control"] * 5 + ["arena"] * 3),
+            ("seed", ["hex0"] * 10),
+            ("sector", ["start"] + ["seed"] * 4 + ["reader"] + ["compiler-loop"] * 2),
+            ("primitives", ["seed", "reader"]),
+            ("library", ["reader"] + ["compiler-loop"] * 2 + ["library"] * 4 + ["control"] * 5 + ["arena"] * 3),
             ("functions", ["cc-functions"] * 2),
             ("compiler", ["load", "cc-prep", "cc-expressions", "cc-program", "cc-program", "cc-locals",
                           "cc-branch", "cc-loop", "cc-functions", "cc-memory", "tinycc"]),
@@ -162,22 +173,22 @@ def check_step(job, source, runner, expected: int | Refusal):
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "stage.fth"
         path.write_bytes(job.encode())
-        compiled = subprocess.run([*runner, "./seed-forth", LIBRARY, path], input=source,
+        program = Path(folder) / "program"
+        compiled = subprocess.run([*runner, "build", path, "-o", program], input=source,
                                   cwd=SOURCE, capture_output=True, timeout=180)
         if isinstance(expected, Refusal):
             got = compiled.returncode, compiled.stdout, compiled.stderr
-            if got != (expected.code, b"", expected.stderr):
+            if program.exists() or got != (expected.code, b"", expected.stderr):
                 raise ValueError(f"expected refusal {expected!r} without an image, got "
                                  f"{got[0]}, {got[1][:32]!r}, {got[2][:128]!r}")
             return
-        image = compiled.stdout
-        if compiled.returncode or compiled.stderr or not image.startswith(b"\x7fELF"):
+        image = program.read_bytes() if program.exists() else b""
+        report = f"{len(image)}\nexit {expected}\n".encode()
+        if (compiled.returncode or compiled.stderr or compiled.stdout != report
+                or not image.startswith(b"\x7fELF")):
             raise ValueError(f"compiler failed ({compiled.returncode}): "
-                             f"{compiled.stderr[:128]!r}, output starts {image[:32]!r}")
-        program = Path(folder) / "program"
-        program.write_bytes(image)
-        program.chmod(0o700)
-        run([*runner, program], status=expected)
+                             f"{compiled.stderr[:128]!r}, {compiled.stdout[:128]!r}, "
+                             f"output starts {image[:32]!r}")
         return image
 
 
@@ -253,7 +264,7 @@ def check_steps(jobs, examples, images, runner, pool):
             raise ValueError(f"{step}: instruction stream or header differs from the worked example")
     for step, page in matches:
         if results[step, cases[page][0]] != images[page]:
-            raise ValueError(f"{step}: different executable from tests/cc/job.fth for {page}")
+            raise ValueError(f"{step}: different executable from boot/lesson.fth for {page}")
     for count, (source, _) in enumerate(gaps, start=2):
         check_exchange(results["functions", source], count)
     print(f"{len(jobs)} compiler steps passed, {len(trials)} runs, {len(matches)} whole-file matches")
@@ -261,9 +272,10 @@ def check_steps(jobs, examples, images, runner, pool):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--static", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--static", action="store_true")
+    mode.add_argument("--hex0", action="store_true")
     args = parser.parse_args()
-    runner = [os.environ["I386_RUNNER"]] if os.environ.get("I386_RUNNER") else []
     blocks = list(fences(published_files()))
     jobs = programs(blocks)
     cases = list(examples(blocks))
@@ -271,10 +283,19 @@ def main():
     if args.static:
         print(f"{len(cases)} example declarations and {len(jobs)} compiler steps checked, execution NOT RUN (--static)")
         return
-    print("Running examples with", runner[0] if runner else "native i386 execution", flush=True)
+    if args.hex0:
+        runner = [os.environ["I386_RUNNER"]] if os.environ.get("I386_RUNNER") else []
+        appendix = [case for case in cases if case[1] == "seed"]
+        for case in appendix:
+            check_example(*case, runner)
+        print(f"{len(appendix)} Linux seed examples passed")
+        return
+    cases = [case for case in cases if case[1] != "seed"]
+    runner = [sys.executable, "boot/lesson.py"]
+    print("Running exercises in QEMU from boot/sector.s", flush=True)
     images = {}
     variants = []
-    with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
+    with ThreadPoolExecutor(max_workers=min(3, os.cpu_count() or 1)) as pool:
         # Named lesson inputs run through check_steps, not the full driver.
         direct = [case for case in cases if case[1] != "functions"]
         work = [pool.submit(check_example, *case, runner) for case in direct]

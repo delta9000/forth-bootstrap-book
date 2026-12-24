@@ -18,7 +18,7 @@ The short Forth excerpts show the decisions behind the examples. The
 full listings let you reconstruct the files that made them.
 
 For a short visit, [predict what two calls to the same file will print](book/boot.md),
-[find the byte the shell misses](book/cc-program.md#one-byte-the-shell-cannot-see)
+[find the byte the status hides](book/cc-program.md#one-byte-the-status-hides)
 or [follow the call to `main` inside TinyCC](book/tinycc.md).
 Each question has a check you can do on paper.
 
@@ -37,23 +37,26 @@ keeps its own x86-64 sources, labs and route through GCC to Linux.
 
 ## Get the files for the first example
 
-Start in this repository on Linux x86-64 with Bash, Git and coreutils.
-The host assembler runs on x86-64. Its output runs on 32-bit x86
-(i386), either directly or through `qemu-i386`. These are the only
-nested checkouts the book tests need.
+Start in this repository on x86-64 Linux with Git, Bash, Python 3.11+,
+GNU binutils and QEMU system emulation (`qemu-system-x86_64` with
+SeaBIOS). The guest is configured for 4 GiB. The exercises use
+software emulation and need only this one checkout.
 
 ```sh
 git submodule update --init forth-bootstrap
-git -C forth-bootstrap submodule update --init vendor/stage0-posix
-git -C forth-bootstrap/vendor/stage0-posix submodule update --init bootstrap-seeds
+cd forth-bootstrap
+printf '%s\n' ': twice dup + ; 21 twice' | python3 boot/lesson.py sector -
 ```
 
-Open [Two ways to get 42](book/start.md#try-the-first-file) to run
-the first program with the 854-byte Linux seed. The [direct boot](book/boot.md#what-starts-the-machine)
-uses the same library and compiler without loading that seed.
-The last chapter shows how to boot from Forth or from builder-hex0.
-Both use the Forth compiler to build TinyCC. We compare the results
-with live-bootstrap's published digests.
+Expect `stack 42`. [Try changing the input](book/start.md#try-the-first-file).
+The BIOS loads the 512-byte sector. Forth reads your definitions.
+Python observes the result through QEMU's debugger. Use trusted
+source, as you would for any program you boot.
+
+Every exercise starts a fresh machine. Within the [full TinyCC
+boot](book/tinycc.md#reproduce-the-boot), the same Forth dictionary
+survives all fifteen compiler jobs. The last chapter shows how to
+fetch those extra inputs and check the results against live-bootstrap.
 
 ## Build the C compiler one step at a time
 
@@ -63,14 +66,12 @@ expressions, variables, loops and calls. The ten runnable Forth jobs
 reuse parts of the pinned compiler. At `main`, compare your first
 complete function with the bootstrap's output, byte for byte.
 
-To resume in a new Bash shell, start in `forth-bootstrap/` with the
-seed built, GNU diffutils and Python 3.11+ installed. You can go straight to
+To resume in a new Bash shell, start in `forth-bootstrap/` with GNU
+diffutils and coreutils installed. You can go straight to
 [the expression parser](book/cc-expressions.md).
 
 ```sh
 source ../tools/lesson.sh
-# For QEMU, run this line too
-# runner=(qemu-i386)
 printf '%s\n' 'int main(void) { return 50 - 2 * 4; }' | build math
 ```
 
@@ -82,28 +83,29 @@ To inspect the job alone from the book root, run `python3 tools/steps.py math`.
 
 ## Check the edition
 
-Use Python 3.11+, Node.js 22+, GNU binutils and the tools above.
-Run from the book root.
+Run from the book root with Python 3.11+, Node.js 22+ and Git.
+The second command also needs the exercise tools above.
 
 ```sh
 ./check.sh --static
 ./check.sh
 ```
 
-By default the checkout must match the indexed submodule commit, with
-no changes to tracked files. The static check runs regression tests,
-reconstructs source, checks local links and validates example
-declarations. The full check also assembles the seed, verifies its
-SHA-256 pin, checks instruction comments against machine code in the
-seed, library and compiler, and runs every marked example. If the kernel
-lacks IA32 support, use `I386_RUNNER=qemu-i386 ./check.sh` with QEMU
-user mode. This can take several minutes. Neither check builds TinyCC,
-replays live-bootstrap or boots a kernel.
+Both check the indexed submodule commit and tracked files, run
+regression tests, reconstruct the listings and validate links and
+exercise declarations. The full check assembles the sector, checks
+instruction comments against machine code and runs **39 examples**
+and **ten compiler steps** under QEMU. Allow several minutes. The
+[full TinyCC build](book/tinycc.md#reproduce-the-boot) is separate.
+
+For the [Linux seed appendix](book/hex0.md), follow its setup and
+use `./check.sh --hex0`. Only this option builds the standalone
+seed and runs its ten examples.
 
 - `tools/tangle.sh status` lists the checked files. `tools/tangle.sh
   extract DIR` reconstructs them from the chapters in `book/SUMMARY.md`
-  order. Use a fresh destination. The seed uses named chunks so it can be
-  taught out of file order. The [boot sector](book/boot.md#what-can-one-sector-do)
+  order. Use a fresh destination. The appendix uses named chunks for
+  its seed. The [boot sector](book/boot.md#what-can-one-sector-do)
   has separate columns for linked bytes and assembly source. Extraction
   writes both `boot/sector.bin` and `boot/sector.s`. The static check
   validates the addresses, signature and digest. The full check also
@@ -115,19 +117,20 @@ replays live-bootstrap or boots a kernel.
   counting from one. Excerpts contribute no bytes to the file.
 - `forth/layers.fth` supplies the compiler inventory. The check also
   accounts for every numbered source in `seed/`, `forth/` and `cc/`,
-  the load list itself, the three compiler jobs and their two drivers.
+  the load list itself, the five jobs and the two compiler drivers.
   The book also reconstructs the boot sector, its primitives,
   the reader, the code that resumes Forth and the two-call demo.
   A regression test compares the register example
   with the assembler and library definitions in the pinned checkout.
 - Each `step=` block adds definitions to the previous job. The
   selected `run=` block supplies its final line. These blocks are
-  separate from the 29 reconstructed files. The static check enforces
+  separate from the 31 reconstructed files. The static check enforces
   step order. The full check runs all ten jobs, checks refusals,
   examines the early instruction bytes and compares six complete
-  executables with the output of `tests/cc/job.fth`.
-- A fence marked `example=seed` or `example=library` runs as a named
-  file. For `example=compiler` the checker compiles C, then runs the
+  executables with the output of `boot/lesson.fth`.
+- `example=sector` and `example=primitives` check the whole data stack.
+  `example=library` runs a job once the kernel can open files.
+  For `example=compiler` the checker compiles C, then runs the
   result. The two `example=functions` cases use the teaching job.
   The checker verifies the slot exchanges, calls and stack cleanup.
   It compares status and both output streams. Use `hex=` for
@@ -135,7 +138,7 @@ replays live-bootstrap or boots a kernel.
   report the specified code and line and leave no output file.
   Selected ELF offsets are checked against the worked traces. The
   check compares all 226 bytes in each of the three files from
-  [the exit status puzzle](book/cc-program.md#one-byte-the-shell-cannot-see).
+  [the exit status puzzle](book/cc-program.md#one-byte-the-status-hides).
   Shell instructions and unmarked fragments are for the reader.
 - To test an edit before moving the pin, run
   `FORTH_BOOTSTRAP=/path/to/forth-bootstrap ./check.sh`. Update the

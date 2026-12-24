@@ -13,9 +13,10 @@ line, tick (`'`) reads a name and calls `find`. Stop just before
 ' half execute twice die
 ```
 
-Save this as `half.fth` and run `./seed-forth forth/010-lib.fth half.fth`.
-The seed loads the library, which reads the job. Use `echo $?`
-to see the status that `die` passes to the kernel.
+Save this as `half.fth` and run `python3 boot/lesson.py run half.fth`.
+The kernel calls the Forth that built it. Its library is already
+in memory. Use `echo $?` to see the status that `die` passes to
+the kernel.
 
 <details>
 <summary>Trace the last line from the quote to the exit</summary>
@@ -131,8 +132,10 @@ Think of `HERE` as a C pointer `unsigned char *p` to the first free
 dictionary byte. Then `here-addr` gives us `&p` and `here` runs
 `here-addr @` to fetch `p`.
 
-Trace `184 c,` through `: c, here c! here 1 + here-addr ! ;`.
-As in `*p++ = 184`, we write a byte and advance the pointer.
+The library gives [`c,`](seed.md#add-an-instruction-one-byte-at-a-time)
+a shorter definition. Trace `184 c,` through
+`: c, here c! here 1 + here-addr ! ;`. As in `*p++ = 184`, we
+write a byte and advance the pointer.
 Here `c!` writes hex `B8` at `p` and `!` stores `p + 1` in `HERE`.
 
 <details>
@@ -149,15 +152,15 @@ cell to the base address, giving `state 16 +`.
 <summary>Source for the cursor and the two writers</summary>
 
 ```forth file=forth/010-lib.fth
-\ forth/010-lib.fth — the library shared by the i386 seed and boot Forth.
-\ The default seed supplies these 21 words in machine code.
+\ forth/010-lib.fth — the library built before the kernel starts.
+\ The sector, primitives.fth and reader.fth supply these 21 words.
 \   dup drop swap >r r>   @ ! c@ c!   + nand 0= * /
 \   key token find   syscall6   state : ;
-\ The boot sector and the Forth source it reads from memory supply
+\ The standalone i386 program described in the appendix supplies
 \ the same words before loading this library.
 \
-\ The seed is a program for a processor in 32-bit mode whose cells are
-\ 8 bytes (seed/SPEC.md); forth/CONTRACT.md specifies this file.  The top
+\ The processor runs in 32-bit mode. Forth cells are
+\ 8 bytes. See forth/CONTRACT.md for this file. The top
 \ of the data stack is the register pair edx:eax (eax the low half), esi
 \ is the data-stack pointer, and a call pushes a zero before its return
 \ address, so that a return address is a cell as well.  The last section
@@ -165,8 +168,8 @@ cell to the base address, giving `state 16 +`.
 \ line.
 \
 \ Conventions:
-\   - Until interpret takes over, the seed loop (seed/000-seed.hex0)
-\     or the boot loop reads this file.  Both understand words,
+\   - Until interpret takes over, the sector reads this file.
+\     The sector and the standalone program both understand words,
 \     unsigned decimal numbers and \ comments.
 \     So there are no ( ) comments, negative or hex numbers above the
 \     hand-over.  Characters use char / [char], so no ASCII code needs a
@@ -269,7 +272,7 @@ is zero, so the remaining bytes are `00 00 00`.
 \ and n into eax, runs int 0x80 and answers eax sign-extended to a cell, so
 \ a failure is negative.  We pad with zeros for unused argument slots.
 \
-\ Linux i386 syscall numbers, which builder-hex0 answers too:
+\ The kernel implements these Linux i386 system calls:
 \   exit=1  read=3  write=4  open=5  close=6  brk=45
 
 \ write ( fd buf count -- n )        SYS_write=4
@@ -371,9 +374,10 @@ Which one reads the name `half`?
 <details>
 <summary>Match each colon with the name it reads</summary>
 
-The first colon reads `constant`. The seed compiles the second
-colon as a call. The final `;` ends `constant`. The second colon
-won't read a name until we use `constant`.
+The first colon reads `constant`. The sector compiles the second
+colon as a call, just as it did [inside `code:`](seed.md#add-an-instruction-one-byte-at-a-time).
+The final `;` ends `constant`. The second colon won't read a name
+until we use `constant`.
 
 </details>
 
@@ -385,13 +389,13 @@ and a three-byte return. Then `0 state !` restores interpret mode
 in time for `'`.
 
 <details>
-<summary>Why does the library need three more bytes for a push?</summary>
+<summary>Why does the library need one more byte for a push?</summary>
 
-The [seed's literal](compiler-loop.md#a-name-gets-the-first-chance)
-took 15. Both spend ten bytes loading the two halves of 21. To save
-the previous top, the seed uses a five-byte call to `dpush`. The
-library writes the subtraction and two stores directly into `half`,
-using eight bytes.
+The [sector's literal](compiler-loop.md#a-name-gets-the-first-chance)
+took 17 bytes. Both versions spend ten bytes loading the two
+halves of 21. To save the previous top, the sector uses a seven-byte
+padded call to `dpush`. The library writes the subtraction and
+two stores directly into `half`, using eight bytes.
 
 </details>
 
@@ -422,7 +426,7 @@ from the first byte of the link.
 \ constant is defined early so branch-xt/0branch-xt can use it: the
 \ control-flow combinators below need the xts of branch/0branch, and
 \ hard-coding them as numeric literals would break every time
-\ 000-seed.hex0's dictionary layout changes; instead, resolve them at load
+\ the dictionary layout changes. Resolve them at load
 \ time via `'` (tick), captured into a constant.
 \
 \ A word that pushes one value has a 21-byte runtime body:
@@ -532,7 +536,7 @@ The word `cell[] ( index base -- addr )` adds eight times the index
 to the base. Index 0 picks the first cell. Which address reaches
 `@` on the second line? What value does it fetch?
 
-Save this as `prices.fth` and run `./seed-forth forth/010-lib.fth prices.fth`.
+Save this as `prices.fth` and run `python3 boot/lesson.py run prices.fth`.
 Check the status with `echo $?`. Now replace `1` with `3 1-`.
 The word `1-` subtracts one. Predict the new address and status
 before running the file again.

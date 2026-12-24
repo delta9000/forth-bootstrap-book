@@ -15,7 +15,10 @@ include forth/020-cc-arena.fth
 $100000000 choose emit 0 choose emit nl emit
 ```
 
-Save this as `choose.fth` and run `./seed-forth forth/010-lib.fth choose.fth`.
+Save this as `choose.fth` and run `python3 boot/lesson.py run choose.fth`.
+The script recognizes the `include` line and puts this compiler
+file on the disk for us.
+
 We get **`Hi`** and a newline. A test of `eax` alone would print
 `ii`. The difference is in `edx`, the high half of the cell.
 It holds 1 for the first call and 0 for the second.
@@ -33,7 +36,7 @@ for the new branches, down from 30.
 <details>
 <summary>How did the reader get back to choose.fth?</summary>
 
-The call to `key` inside the seed still goes to its original address. The
+The call to `key` inside `token` still goes to its original address. The
 [jump there](control.md#crossing-a-file-boundary) runs `file-key`,
 which restores the parent file and supplies a line feed.
 
@@ -478,7 +481,7 @@ Tick still calls the original address. Save that address before
 the `include`, then read the first byte there afterward. Will it
 be the same byte?
 
-Save this as `letter.fth` and run `./seed-forth forth/010-lib.fth letter.fth`.
+Save this as `letter.fth` and run `python3 boot/lesson.py run letter.fth`.
 Each `' letter` runs the same tick. Which definition of `letter`
 should it find each time? Use `echo $?` to read the status.
 Then remove the `include` line and run the file again.
@@ -499,7 +502,8 @@ old-find c@ die
 Expect `Hi`. The last line reads the first byte at the saved
 address. The status is 233 (hex `E9`), the first byte of the
 jump. Without the `include` line the output stays `Hi` but the
-status becomes 147 (hex `93`), the original `xchg eax, ebx`.
+status becomes 189 (hex `BD`), the first byte of `mov ebp, 0x8059000`
+in [`boot/reader.fth`](boot.md#extending-the-sector).
 
 </details>
 
@@ -516,7 +520,7 @@ exact match and leave its [header](reader.md#follow-the-links) in
 <details>
 <summary>How does the hash table pick up words already in memory?</summary>
 
-To index those words, `fh-prev` follows the same links as the seed.
+To index those words, `fh-prev` follows the same links as `find`.
 Divide the tag by two, dropping the remainder. For a nonzero
 distance, subtract it from the header address. For zero, `ptr@`
 reads the full link four bytes before the tag. It uses `@` to
@@ -745,7 +749,7 @@ Once both calls are patched, the compiler stops using the list.
 The entries still take up space until the arena is reset.
 How long do we need the code that speeds up `find`?
 
-On Linux the whole process ends with the job. On
-[the direct boot](boot.md), the kernel clears the job's memory and
-calls the same library again. Think back to the jump we found at
-the old address of `find`. Where would it take the next job?
+So far we've booted afresh for each exercise. What if the kernel
+clears the job's memory and [calls the same library again](boot.md)?
+Think back to the jump we found at the old address of `find`.
+Where would it take the next job?

@@ -1,187 +1,120 @@
 # Two ways to get 42
 
-Can you spot what the second program leaves out?
-
-```forth example=seed status=42
-21 21 + 0 0 0 0 0 1 syscall6
+```forth example=sector stack=42
+21 21 +
 ```
 
 ```c
 int main(void) { return 42; }
 ```
 
-Run the first line in Forth on Linux and the shell gets 42.
-Compile the second line and run the result. The shell gets 42
-again. The Forth line makes a **system call**, a request
-to the kernel, the part of Linux that runs programs. Where
-does the C program make that request?
+Both programs give us 42. A PC can boot into a Forth that
+reads and runs the first one. That Forth fits in **one
+512-byte sector**. How do we get from there to running the
+second program?
 
-We'll build the C compiler in Forth and find the missing
-instructions in the file it writes. By the last chapter, a
-compiler we built will compile `twice(21)` in C. If you can
-read a short C function, you can start here. We'll learn Forth
-and the processor's instructions as we go.
+We'll use Forth to build a kernel, the part of an operating
+system that runs programs. Then we'll write a C compiler in
+the same Forth. Somewhere in the file that compiler writes,
+we should find instructions that **tell the kernel the answer**.
+Where does the call to the kernel come from?
+
+If you can read the C function above, you can start here.
+We'll learn Forth and the processor's instructions as we go.
 
 ## Read the stack
 
-Forth calls its operations **words**. Each word takes its inputs
-from the top of a stack, which we write on the right. In Forth
-the numbers come first. Follow `21 21 +` through the first two
-rows. How much of that sum is still there when we reach `syscall6`?
+Forth calls its operations **words**. The word `+` takes two
+numbers from the top of a **stack** and puts back their sum.
+We write the top on the right. The numbers come first, so
+both are waiting when we reach `+`.
 
 <div class="stack-trace">
 
 | After reading | Stack |
 |---|---|
-| `21 21` | `21 21` |
+| First `21` | `21` |
+| Second `21` | `21 21` |
 | `+` | `42` |
-| `0 0 0 0 0 1` | `42 0 0 0 0 0 1` |
-| `syscall6` | Process exits |
 
 </div>
 
-The two numbers become their sum. It stays on the stack as
-we push six more values. The `1` on top selects the Linux i386 exit call.
-The sum and the five zeros below the `1` supply six arguments.
-Exit uses just the first one, our sum. The word `syscall6`
-takes all seven values.
-
-Change the first `21` to `22`. What number will the shell get?
+Now slip a `7` in front of the first `21`. What will `+` do
+with three numbers on the stack?
 
 <details>
-<summary>Check your change</summary>
+<summary>Check which two it takes</summary>
 
-`22 21 +` leaves **43**. The five zeros leave that value in
-place as the first argument. The shell gets 43.
+`7 21 21` becomes **`7 42`**. The `7` is still there. Add
+one more `+` and you'll get `49`.
 
 </details>
 
-The number the shell gets back is the **exit status**.
-The shell sees only the low eight bits of the value we supply.
-Could two different sums look the same? Later we'll
-[catch that in the act](cc-program.md#one-byte-the-shell-cannot-see).
-
-## One program to start with
-
-How do we build a compiler on a machine that has none?
-Start with a **seed**, a program small enough to write by hand.
-On a bare machine our 512-byte boot sector starts with eleven
-Forth words. For the exercises we'll run a separate 854-byte
-seed on Linux. It already knows `syscall6`.
-
-You can trace the examples on paper. To see the result in your
-own shell, try the first file. To see where the pieces fit,
-[jump to the map](#the-whole-bootstrap-on-one-page).
-
 ## Try the first file
 
-Use x86-64 Linux with Git, Bash and coreutils. If you're reading
-the offline ZIP, follow `README.txt` inside it to get the matching
-book checkout. From the root of that checkout, fetch the sources
-for this edition.
+We'll boot a virtual PC in QEMU. Use x86 Linux with Git, Python 3.11 or later,
+GNU binutils for x86 and `qemu-system-x86_64` with SeaBIOS.
+Allow 4 GiB of memory for the guest. You can also follow the
+stack on paper and [see where we're going](#the-whole-bootstrap-on-one-page).
+
+From the root of the book checkout, get the sources for this edition.
+If you're reading the offline ZIP, see `README.txt` inside it for
+the matching checkout.
 
 ```sh
 git submodule update --init forth-bootstrap
 cd forth-bootstrap
 ```
 
-Stay in `forth-bootstrap/` for the Linux exercises. Fetch the
-assembler, which reads **hex0** (pairs of hexadecimal digits with
-comments) and writes the bytes they describe.
+Stay in `forth-bootstrap/` for the exercises. Run this in a shell.
 
 ```sh
-git submodule update --init vendor/stage0-posix
-git -C vendor/stage0-posix submodule update --init bootstrap-seeds
-./seed/build.sh
-sha256sum -c tests/pins/seed.sha256
+printf '%s\n' '21 21 +' > answer.fth
+python3 boot/lesson.py sector answer.fth
 ```
 
-Look for `854 bytes` and `seed-forth: OK`. The first reports the size.
-The second compares the file's SHA-256 digest with the recorded one.
-Even a single wrong byte can leave the size unchanged.
+Look for **`stack 42`**. Where did that line come from? The
+Forth has no print word yet.
 
-Try the first line of Forth. These programs run with your
-permissions, even under QEMU. Use inputs you trust.
+1. The script uses GNU `as` and `ld` to build the sector from
+   `boot/sector.s`. It puts the sector and your text on a disk image.
+2. Inside QEMU the PC's firmware, the BIOS, loads the sector.
+   The sector reads the text and runs the Forth.
+3. At the end of input the processor halts. The script reads the
+   stack through QEMU's debugger and prints it.
+
+Try the extra `7` without making a file. The dash tells the script
+to take the program from standard input.
 
 ```sh
-work=$(mktemp -d)
-printf '%s\n' '21 21 + 0 0 0 0 0 1 syscall6' > "$work/answer.fth"
-status=0
-./seed-forth "$work/answer.fth" || status=$?
-printf 'exit %s\n' "$status"
+printf '%s\n' '7 21 21 +' | python3 boot/lesson.py sector -
 ```
 
-Expect `exit 42`. The shell prints that line. The seed itself
-writes nothing.
-
-<details>
-<summary>Got “Exec format error” and exit 126?</summary>
-
-If the digest matched, your kernel may lack support for 32-bit
-x86 (i386) programs. Install QEMU user mode for Linux. In the
-same shell, run the file you just made through `qemu-i386`.
-
-```sh
-status=0
-qemu-i386 ./seed-forth "$work/answer.fth" || status=$?
-printf 'exit %s\n' "$status"
-```
-
-If you see `exit 42`, keep putting `qemu-i386` before
-`./seed-forth` and the executables it writes. You won't need
-a 32-bit C library.
-
-</details>
-
-Now change one `21` to `22` in the command that writes
-`answer.fth`. Create the file again and run it the same way.
-You should see `exit 43`.
+Expect `stack 7 42`. Each invocation boots afresh. Use trusted
+source and supply every input a word needs. The sector has no
+stack bounds checks.
 
 ## The whole bootstrap on one page
 
 A **bootstrap** builds each tool with the tools already at hand.
-On the **direct boot**, Forth builds its own kernel. As you read
-down the table, ask **what can we run now?**
+Our starting program, the **seed**, is the boot sector. Its
+**dictionary** pairs eleven Forth names with their instructions.
+One of those words, `:`, lets us add more. As you read down the
+table, ask **what can we run now?**
 
 | What runs | What it gives us |
 |---|---|
-| [Boot sector](boot.md#what-starts-the-machine) | The first 512 bytes read Forth text and compile new words into machine code. |
-| [Forth definitions](boot.md#extending-the-sector) | The remaining words the library needs. We can define `syscall6` now and use it once the kernel runs. |
-| [Forth library](library.md) | Words for branches and arrays. Input still comes from memory until the kernel can open files. |
-| [Assembler written in Forth](boot.md#one-word-on-both-sides-of-the-kernel) | A kernel that can run programs and call back into Forth. |
+| [Boot sector](boot.md#what-starts-the-machine) | New Forth words compiled into machine code. |
+| [Forth definitions](boot.md#extending-the-sector) | The remaining words the library needs, including a way to read the next name. |
+| [Forth library](library.md) | Branches, arrays and a new loop for reading Forth. |
+| [Assembler written in Forth](boot.md#one-word-on-both-sides-of-the-kernel) | A kernel that runs programs and calls back into Forth. |
 | [C compiler written in Forth](cc-first.md) | A command runner, the tools to prepare the C sources and the first working TinyCC. |
 | [TinyCC](tinycc.md#compare-the-right-files) | Successive builds of TinyCC itself. Which file will first match live-bootstrap's build, which starts with a different C compiler? |
 
-A Forth **dictionary** pairs each word's name with its code.
-On the direct boot the library stays in that dictionary while
-the kernel starts. Later we'll [follow a single word](boot.md#one-word-on-both-sides-of-the-kernel)
+On a full boot the library stays in the dictionary while the
+kernel starts. We'll [follow one word](boot.md#one-word-on-both-sides-of-the-kernel)
 from the assembler [into the C compiler](tinycc.md#the-first-job-on-the-full-disk).
-
-Our Linux seed runs on 32-bit x86 (i386). It supplies all 21
-words the library needs. The direct boot starts with eleven and
-reads definitions for the rest from disk. It never loads the
-854-byte program.
-
-Both versions of Forth use 64-bit values and the same rules for
-calling words. We can try the same library and compiler on Linux
-without rebooting after each change.
-
-<details>
-<summary>Try the direct boot now</summary>
-
-With Python 3, GNU binutils for x86 and `qemu-system-x86_64` with
-SeaBIOS, you can boot a small example. Allow 4 GiB for the guest.
-
-```sh
-python3 boot/build.py --run
-```
-
-The kernel runs `/answer.fth` twice. Look for a number after
-each call on the console. Did the kernel clear everything
-between calls? Follow
-[what survives the first call](boot.md#what-survives-a-second-call).
-
-</details>
+The exercises stop at different points along that same path.
 
 ## What has to stay true?
 

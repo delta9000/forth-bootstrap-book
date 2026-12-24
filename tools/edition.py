@@ -17,7 +17,7 @@ LAYERS = "forth/layers.fth"
 SECTOR = "boot/sector.s"
 IMAGE = "boot/sector.bin"
 BOOT = (SECTOR, "boot/primitives.fth", "boot/reader.fth", "boot/resume.fth", "boot/answer.fth")
-JOBS = ("tests/cc/job.fth", "tinycc/tool-compile.fth",
+JOBS = ("boot/lesson.fth", "tests/tinycc/answer.fth", "tests/cc/job.fth", "tinycc/tool-compile.fth",
         "tinycc/jobs/build-kaem.fth", "tinycc/jobs/tcc-first.fth", "tinycc/tcc-compile.fth")
 
 

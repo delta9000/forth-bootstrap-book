@@ -2,10 +2,10 @@
 
 [Two ways to get 42](start.md)
 
-# The seed
+# The Forth sector
 
 - [A cell on a 32-bit machine](seed.md)
-- [From a file to a word](reader.md)
+- [From text to a word](reader.md)
 - [When does a word run?](compiler-loop.md)
 
 # The library
@@ -25,7 +25,7 @@
 - [Build an expression parser](cc-expressions.md)
 - [Give main a caller](cc-statements.md)
 - [Compare the two compilers](load.md)
-- [From main to the shell](cc-program.md)
+- [From main to the kernel](cc-program.md)
 - [Where does x keep its value?](cc-locals.md)
 - [How far should we jump?](cc-branch.md)
 - [Come back for another test](cc-loop.md)
@@ -40,5 +40,7 @@
 -----------
 
 [Forth word reference](words.md)
+
+[Appendix. The Linux seed in hex0](hex0.md)
 
 [License](LICENSE.md)

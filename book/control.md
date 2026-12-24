@@ -14,7 +14,7 @@ pushes a newline.
 1 choose emit 0 choose emit nl emit
 ```
 
-Save this as `choose.fth` and run `./seed-forth forth/010-lib.fth choose.fth`.
+Save this as `choose.fth` and run `python3 boot/lesson.py run choose.fth`.
 You should see `Hi` and a newline. Swap the two flags and run it
 again. The same definition now prints `iH`.
 
@@ -31,7 +31,7 @@ to go. The first problem is that `if,` hasn't seen the second path yet.
 
 Let B be the address of the first instruction in `choose`. The
 library's [own interpreter](#who-reads-the-next-token) has taken
-over from the seed, so each number compiles to the same
+over from the sector, so each number compiles to the same
 [18-byte push](library.md#the-bytes-of-half) we saw in `half`.
 Follow `here` down the table as the interpreter writes the body.
 
@@ -158,7 +158,7 @@ create prices 6 , 9 , 20 ,
 2 total die
 ```
 
-Run `./seed-forth forth/010-lib.fth total.fth` and check
+Run `python3 boot/lesson.py run total.fth` and check
 `echo $?`. The sum alone can't tell you the order.
 
 The loop keeps two cells, **sum** and **count**, with the count
@@ -340,8 +340,8 @@ What happens if we write a word that needs to read the next token?
 ```forth file=forth/010-lib.fth
 \ ===== Defining-words: allot / create / variable =====
 \ These let Forth code build variables and arbitrary data structures
-\ without escaping back into 000-seed.hex0.  Like constant, create calls
-\ the seed's `:` primitive to tokenize the next input word and build a
+\ in the dictionary. Like constant, create calls
+\ the current `:` to tokenize the next input word and build a
 \ dictionary header (four-byte link, zero tag, name length, name).
 \ It lays down the 21-byte push body and resets STATE to 0.
 
@@ -403,14 +403,14 @@ What happens if we write a word that needs to read the next token?
 \ The library above it is the preamble it needs; the rest of the library,
 \ and every file loaded after it, is read by interpret.
 \
-\ It dispatches as the seed's REPL (seed/SPEC.md, section 9):
+\ Its dispatch loop extends the sector's lookup rule:
 \   read a token                            -> none left: check STATE and exit
 \   find it; found, IMMEDIATE or STATE = 0  -> execute
 \   found, otherwise                        -> a call to xt at HERE (call,)
 \ and then, tried only after find has failed, so 1+ and - stay words:
 \   a number: decimal, -decimal or $hex     -> push it, or compile-literal
 \   anything else                           -> the token and "?" on stdout,
-\                                              exit 2 (the seed's fatal)
+\                                              exit 2
 \ Nothing of the interpreter's sits on either stack while a word runs, so an
 \ interpreted >r ... r>, or a value left across tokens, behaves as under the
 \ seed's REPL.
@@ -430,17 +430,20 @@ immediate
 
 </details>
 
-The seed defines `interpret` and runs it on the next line. That call
-never returns. The new loop reads the rest of the library and the job.
-It still tries names first. It also accepts negative decimal numbers
-and hex numbers prefixed with `$`.
+The sector compiles `interpret` and runs it on the next line. That
+call never returns. The new loop reads the rest of the library,
+then the Forth that builds and starts the kernel. When the kernel
+calls back, Forth runs `interpret` again to read the job.
+
+The new loop still tries names first. It also accepts negative
+decimal numbers and hex numbers prefixed with `$`.
 
 <details>
 <summary>Source for reading, recognizing numbers and dispatching words</summary>
 
 ```forth file=forth/010-lib.fth
 
-\ unknown ( a u -- )  As the seed's fatal: the token, "?" and a newline in
+\ unknown ( a u -- )  Report the token, "?" and a newline in
 \ one write to stdout, then exit 2.
 : unknown
   >r [char] ? over r@ + c!  nl over r@ + 1+ c!
@@ -546,7 +549,7 @@ first byte. Then `compile-literal` takes that value and writes the
 code to push it later.
 
 Who reads `H` in this first attempt? Save the job as `glyph.fth`
-and run `./seed-forth forth/010-lib.fth glyph.fth`.
+and run `python3 boot/lesson.py run glyph.fth`.
 
 ```forth example=library status=2 output=H?\n
 : glyph, char compile-literal ;
@@ -735,30 +738,29 @@ immediate
 
 ## Crossing a file boundary
 
-The seed's [`key`](reader.md#stop-at-the-right-byte) fetches `INPUT`
-on every read. Changing the descriptor is enough to switch from
-`forth/010-lib.fth` to `choose.fth`. What if `choose.fth` reads another
-file and still has work to do when that file ends? The original
-`key` would return zero and the interpreter would stop.
+Before the kernel starts, [`key`](reader.md#let-a-word-read-the-next-name)
+reads from memory. Now `choose.fth` might want to read another
+file and resume where it left off. How do we change the source
+of the bytes without changing `token`?
 
-The library's `file-key` knows how to resume the previous file.
-How do we get the seed to call it? Defining a new `key` would leave
-the old calls pointing to the original address. The library uses
-`native!` to write a five-byte jump to `file-key` at that address.
-The original body has room, and all callers enter at its first byte.
+The library's `file-key` knows how to read a file and return to the
+previous one. Defining another `key` would leave the call inside
+`token` pointing to its original address. The library uses `native!`
+to write a five-byte jump to `file-key` at that address. The
+original body has room, and all callers enter at its first byte.
 
 <details>
 <summary>Source for redirecting a word and obtaining memory</summary>
 
 ```forth file=forth/010-lib.fth
 \ ===== Patching a word, memory, input by file name =====
-\ On builder-hex0 descriptor 0 is the boot disk's command stream.
-\ The seed reads the file named by its first argument.  On Linux use
-\     seed-forth forth/010-lib.fth JOB [ARG ...]
-\ The seed reads this library and the kaem job from /boot/start.fth.
-\ The resident Forth reads only the job there.  Later runs name a job
+\ Descriptor 0 is the boot disk's command stream.
+\ The kernel resumes the library with a file in argument 1.
+\     /seed-forth /boot/start.fth [JOB ARG ...]
+\ The first job builds kaem. Its source is in /boot/start.fth.
+\ Later runs through kaem supply the next job's name
 \ as argument 2.
-\ Memory comes from brk because builder-hex0's mmap returns 0.
+\ Memory comes from brk because the kernel has no mmap.
 
 \ native! ( old new -- )  Make the word whose code is at old run new's code
 \ from now on, for every caller already compiled: old's first five bytes
@@ -778,7 +780,7 @@ The original body has room, and all callers enter at its first byte.
 \ brk-alloc ( bytes -- addr | 0 )  bytes of zeroed memory above the break,
 \ or 0.  The only way to get memory outside the dictionary; there is no
 \ word that gives it back.  The break moves up to the next multiple of 4096
-\ past the request, and only up: builder-hex0 answers a break below the
+\ past the request, and only up: the kernel answers a break below the
 \ current one by zeroing all memory above it, every file included.  It
 \ also lets the break go anywhere, and from 0x30000000 it keeps this
 \ program's arguments and the programs that wait for it, so the break
@@ -799,17 +801,19 @@ When should we install that jump? The library saves both code
 addresses as `key-xt` and `file-key-xt`. Its last word, `start-files`,
 checks `argv @` before using them.
 
-- While the boot sector reads source from memory, `argv @` is zero.
-  The memory reader stays in place.
-- In a process, `argv @` points to the list of arguments. Now
-  `start-files` installs the jump and calls `include-job`. If
-  argument 2 names a job like `choose.fth`, input switches to it.
-  With no second argument, reading continues in the current file.
+- During boot, `boot/primitives.fth` has saved the BIOS drive
+  number elsewhere and put zero in the cell for `argv`. The memory
+  reader stays in place.
+- When the kernel calls back, [`resume`](boot.md#what-survives-a-second-call)
+  opens the job named by argument 1 and puts its file number,
+  or **descriptor**, in `INPUT`. Now `argv @` points to the argument
+  list. `start-files` installs the jump and calls `include-job`.
+  There's no argument 2 in our exercise, so we keep reading the job.
 
-Inside a job, `include` takes a path from the next token. Both
-`include-job` and `include` use `included` to save the current file
-descriptor and switch to the new file. At its end, `file-key` closes
-it, restores the saved descriptor and supplies a line feed.
+Inside the job, `include` takes a path from the next token. It calls
+`included` to save the current descriptor and switch to the new
+file. At its end, `file-key` closes it, restores the saved
+descriptor and supplies a line feed.
 
 Can one file start a definition and another finish it? Yes. The
 line feed ends a token. Only the end of the whole input makes the
@@ -820,8 +824,10 @@ library check whether we're still compiling. Try leaving off the
 : twice dup +
 ```
 
-The library prints `missing ;` and exits with status 2. The bare
-seed accepts the same unfinished file and exits with status 0.
+Save this as `unfinished.fth`. Run `python3 boot/lesson.py run unfinished.fth`.
+The library prints `missing ;` and exits with status 2. The sector itself would simply halt at
+the end of the text. In `sector` mode the exercise script checks
+`STATE` at that halt and reports the unfinished definition.
 
 <details>
 <summary>Source for arguments, nested input and the job</summary>
@@ -905,24 +911,24 @@ start-files
 
 ## Check the boundary
 
-Put `include byte.fth` on one line and `emit` on the next. A relative
-path starts in the directory where you ran the seed. Predict the
-output for two versions of `byte.fth`, one containing `72` and one
-containing `72 \ comment`. Neither has a final newline.
+Put `include byte.fth` on one line and `emit` on the next. Predict
+the output for two versions of `byte.fth`, one containing `72` and
+one containing `72 \ comment`. Neither has a final newline.
 
 <details>
 <summary>Run both versions without a final newline</summary>
 
-Run this from `forth-bootstrap/`. The job gives `include` the full
-path as one token, so use a directory without spaces. `printf '%s'`
-adds no newline. Under QEMU, prefix `./seed-forth` with `qemu-i386`.
+Run this from `forth-bootstrap/`. The `--include` option copies a
+host file to the guest disk under its last path component,
+`byte.fth`. The Forth word `include` reads it. `printf '%s'` adds
+no newline.
 
 ```sh
-work=$(mktemp -d /tmp/forth.XXXXXXXX)
-printf 'include %s/byte.fth\nemit\n' "$work" > "$work/job.fth"
+work=$(mktemp -d)
+printf 'include byte.fth\nemit\n' > "$work/job.fth"
 for body in '72' '72 \ comment'; do
   printf '%s' "$body" > "$work/byte.fth"
-  ./seed-forth forth/010-lib.fth "$work/job.fth" | od -An -tx1
+  python3 boot/lesson.py run "$work/job.fth" --include "$work/byte.fth" | od -An -tx1
 done
 ```
 
@@ -931,7 +937,7 @@ done
 <details>
 <summary>Trace the last read from each file</summary>
 
-Reading the path already [consumed its trailing newline](reader.md#stop-at-the-right-byte).
+Reading the path already [consumed its trailing newline](reader.md#let-a-word-read-the-next-name).
 The next byte in the parent file is the `e` of `emit`.
 
 Both jobs print `H` (hex `48`). In the first, the line feed from

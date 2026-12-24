@@ -1,356 +1,203 @@
-# From a file to a word
+# From text to a word
 
-The file contains just `21 dup +`. When the seed looks up `+`,
-the first three bytes in its input buffer spell something that
-never appears in the file. What are those three bytes?
+The boot sector knows how to copy a cell. How does it know
+when to do it? Look at this program from the sector's side.
+
+```forth example=sector stack=42
+21 dup +
+```
+
+Save it as `copy.fth` and run `python3 boot/lesson.py sector copy.fth`.
+To get `stack 42`, the sector has to find the three bytes of
+`dup`, then find the instructions they name.
 
 ## Stop at the right byte
 
-Draw three boxes for the start of the **buffer**, the space where
-`token` collects a name or number. Here's the whole file with a
-dot for each space and no final newline.
+Here is the start of the text in memory. A dot marks a space
+and `LF` marks the line feed at the end.
 
 ```text
-offset  0 1 2 3 4 5 6 7
-byte    2 1 · d u p · +
+offset  0 1 2 3 4 5 6 7 8
+byte    2 1 · d u p · + LF
 ```
 
-The word `key` reads one byte at a time. The word `token` skips
-leading separators (byte values 1 through 32), collects bytes
-above 32 and consumes the separator that ends the token. So
-reading `21` uses up the space at offset 2. The next call starts
-with `d`.
+The sector's scanner calls one stretch of bytes above 32 a
+**token**. It skips leading whitespace and consumes the separator
+that ends a token. We've already passed the space at offset 2
+when we start looking for `dup`. Where will the next scan begin?
 
-Write `dup` in your boxes. Now read `+`. Each call to `token`
-writes from the first box, leaves the unused boxes alone and adds
-no terminating zero. What do you have?
-
-<details>
-<summary>Check the three boxes</summary>
-
-| Call | First byte | Second byte | Third byte |
+| Token | Start | Length | Next unread byte |
 |---|---|---|---|
-| Read `dup` | `d` | `u` | `p` |
-| Read `+` | `+` | `u` | `p` |
+| `21` | 0 | 2 | `d` at 3 |
+| `dup` | 3 | 3 | `+` at 7 |
+| `+` | 7 | 1 | zero padding at 9 |
 
-Only the `d` changes. The three bytes now spell **`+up`**.
+The scanner in `boot/sector.s` reads the text in place. It puts
+the address of the first byte in `esi` and the length in `ecx`.
+The data stack normally needs `esi`, so the sector saves that
+pointer while it scans.
 
-</details>
-
-How does the seed know where the name ends? The word
-`token ( -- addr length )` pushes two cells, the buffer address
-(`TIB`) and a byte count. The address stays the same. The count
-tells `find` how many bytes to look up in the dictionary.
-
-| Call to `token` | Bytes in use | Stack result | Next unread byte |
-|---|---|---|---|
-| First | `21` | `TIB 2` | `d` at 3 |
-| Second | `dup` | `TIB 3` | `+` at 7 |
-| Third | `+` | `TIB 1` | end |
-| Fourth | none | `TIB 0` | end |
-
-On the third call the count is 1, so `find` looks up only `+`.
-Even without a final newline we get that last token before the
-zero count signals end of input.
-
-**Use the counted bytes before the next call to `token`.**
-The seed makes that call whenever it reads
-the [next word to run](compiler-loop.md#what-the-loop-must-leave-alone).
-
-A lone `\` starts a comment that lasts to the end of the line.
-Inside a longer token, a backslash is an ordinary byte. If a
-token reaches 256 bytes, the seed exits with status 2 before lookup.
-
-Where does `key` get those bytes? The seed opens the file named
-on its command line and stores the file's number, its **file
-descriptor**, in the cell `INPUT`. Each call to `key ( -- byte )`
-fetches `INPUT` again, so the library can switch files between
-calls. End of file, a failed read and a zero byte all give zero.
-
-<details>
-<summary>Source for key and token</summary>
-
-Before calling `key`, `token` puts the buffer address on top of the
-stack. After the call the stack holds `address byte`. To read again,
-`token` discards both. To return, it replaces the byte with the count.
-A count of −1 tells the reader to skip a comment. It checks the
-separator after the backslash too. If that separator is a newline,
-the comment has already ended.
-
-```hex0 chunk=seed-token
-;; --- key @ 0x227 --- header
-16                          ; tag   = 22 (11 back to c@)
-03                          ; nlen  = 3
-6B 65 79                    ; name  = "key"
-;; ----- key @ 0x22C  ( -- c )  the next byte of the input; 0 at its end
-;; One read of one byte from the descriptor in INPUT, fetched on every
-;; call; nothing is buffered or remembered.  The byte is read into a zero
-;; pushed on the return stack, so the end of the file and a failed read
-;; both leave 0.  The kernel need not keep esi, so it is saved.
-;; The library overwrites this word's first five bytes, the call below,
-;; with a jump to its own key.
-E8 1B FF FF FF              ; call dpush (rel32 = 0x14C - 0x231)
-56                          ; push esi                      ; save the data-stack pointer
-6A 03                       ; push 3
-58                          ; pop eax                       ; eax = 3: read
-99                          ; cdq                           ; edx = 0
-52                          ; push edx                      ; where the byte goes
-89 E1                       ; mov ecx, esp                  ; buffer
-8B 1D 20 90 05 08           ; mov ebx, [INPUT]              ; descriptor
-42                          ; inc edx                       ; count 1
-CD 80                       ; int 0x80
-58                          ; pop eax                       ; the byte, or 0
-5E                          ; pop esi
-EB DD                       ; jmp cfetch.extend (rel8 = 0x223 - 0x246)
-
-;; --- token @ 0x246 --- header
-3E                          ; tag   = 62 (31 back to key)
-05                          ; nlen  = 5
-74 6F 6B 65 6E              ; name  = "token"
-;; ----- token @ 0x24D  ( -- c-addr u )  read the next token into TIB
-;; Bytes 1 to 32 are whitespace and 0 is the end of the input.  Leading
-;; whitespace is skipped; then bytes above 32 are collected up to the next
-;; whitespace byte, which is consumed, or the end.  u = 0 means the input
-;; has ended.  A token that is the single character "\" starts a comment:
-;; the rest of its line is skipped and reading starts again.  A token of
-;; 256 bytes is fatal.
-;;
-;; Save the old top once.  Give key the address of TIB on top: it
-;; pushes that address just below the byte it reads.  On a retry we
-;; discard the address.  On return we leave it under the length.
-;; Only the count needs saving across key.
-E8 FA FE FF FF              ; call dpush (rel32 = 0x14C - 0x252)
-31 C9                       ; xor ecx, ecx                  ; nothing collected
-;; .read:
-B8 30 90 05 08              ; mov eax, TIB
-99                          ; cdq                           ; edx:eax = 0:TIB
-51                          ; push ecx
-6A 00                       ; push 0                        ; zero half of the return cell
-E8 CA FF FF FF              ; call key (rel32 = 0x22C - 0x262)
-59                          ; pop ecx
-8B 3E                       ; mov edi, [esi]                ; TIB, saved by key
-85 C9                       ; test ecx, ecx                 ; 0..255 counts bytes, -1 skips a comment
-78 12                       ; js .comment (rel8 = 0x27B - 0x269)
-85 C0                       ; test eax, eax
-74 06                       ; jz .end (rel8 = 0x273 - 0x26D)    ; end of input
-3C 20                       ; cmp al, 32
-77 1B                       ; ja .store (rel8 = 0x28C - 0x271)  ; unsigned: a token byte
-E3 11                       ; jecxz .next (rel8 = 0x284 - 0x273) ; leading whitespace
-;; .end:
-;; Only a length of one becomes zero here.  Undo the decrement on
-;; return, including at end of input when the original count was zero.
-E2 13                       ; loop .return (rel8 = 0x288 - 0x275)
-80 3F 5C                    ; cmp byte [edi], 0x5C          ; a lone backslash
-75 0E                       ; jne .return (rel8 = 0x288 - 0x27A)
-49                          ; dec ecx                       ; zero becomes the comment marker, -1
-;; .comment:
-;; Check the delimiter too.  A line feed after the backslash already
-;; ends the comment, so the next line must remain available.
-85 C0                       ; test eax, eax
-74 04                       ; jz .restart (rel8 = 0x283 - 0x27F)
-3C 0A                       ; cmp al, 10
-75 01                       ; jne .next (rel8 = 0x284 - 0x283)
-;; .restart:
-41                          ; inc ecx                       ; -1 becomes zero
-;; .next:
-AD                          ; lodsd
-AD                          ; lodsd                         ; discard TIB before calling key again
-EB CC                       ; jmp .read (rel8 = 0x254 - 0x288)
-;; .return:
-41                          ; inc ecx                       ; restore the length
-91                          ; xchg eax, ecx                 ; edx:eax = 0:u
-EB 68                       ; jmp syscall6.return (rel8 = 0x2F4 - 0x28C)
-;; .store:
-88 04 0F                    ; mov [edi+ecx], al
-41                          ; inc ecx
-84 ED                       ; test ch, ch                   ; first nonzero at 256
-74 F0                       ; jz .next (rel8 = 0x284 - 0x294)
-E9 9B FE FF FF              ; jmp fatal (rel32 = 0x134 - 0x299)
-
-```
-
-</details>
+Use names of 1 to 255 bytes. End the source with a newline.
+A backslash at the start of a token skips through the next
+line feed. When the scanner reaches the zero padding while
+looking for a new token, the processor halts. An oversized token also halts it.
 
 ## Follow the links
 
-Go back to the moment `token` finishes reading `dup`. The stack
-holds `21 TIB 3`.
-`find ( addr length -- xt | 0 )` takes the top two cells and leaves
-one result above 21. A match gives the word's code address, called
-an **execution token** (`xt`). A miss gives zero.
+Now we have the start of `dup` and a count of three. Each word
+has a **header** with a link to the previous word, a length and
+a name. The code follows the name. The cell at `state 8 +`,
+called `LATEST`, holds the address of the newest header.
 
-Each word's **header** holds a link to the previous word, a length
-and a name. `LATEST` points to the newest header. From there,
-`find` follows the links, comparing lengths first, then name bytes.
-The newest definition of a name wins.
-
-Near the end of the search we reach `!`. Its one-byte name
-can't match. The link takes us back 12 bytes to this header.
-The first byte is the **tag**. Its low bit tells the compiler
-when to run the word. The other bits tell us how to follow the
-next link. Where does the code start?
+The sector searches from newest to oldest, comparing lengths
+first, then name bytes. The first match wins. For `dup` we have
+to go all the way back to the first word in the dictionary.
+Here's the last step, starting at `swap`. Addresses and bytes
+are hexadecimal.
 
 ```text
-offset   0    1    2    3    4    5
-hex     00   03   64   75   70   E8 ...
-        tag  len   d    u    p   call dpush
+address  tag  length  name         first instruction
+7D57     1E   04      73 77 61 70  87 06       swap
+7D48     00   03      64 75 70     83 EE 08    dup
 ```
 
-The length and all three letters match. `find` saves the tag
-address in `LAST_FOUND` and returns **the address just past the
-name**. Two bytes for the tag and length plus three for `dup`
-put the first instruction at offset 5.
+The **tag** is the first byte of a header. Set its low bit aside
+for [the compiler](compiler-loop.md#reading-a-definition). The
+remaining seven bits give the distance back in bytes. The tag of
+`swap` is hex `1E`, or 30 in decimal. Shift it right one bit and
+you get 15. Count back 15 bytes, then forward past the name.
+
+```text
+tag of swap  0x7D57
+tag of dup   0x7D57 minus 15 = 0x7D48
+code of dup  0x7D48 + 2 + 3 = 0x7D4D
+```
+
+At `0x7D4D` we find `83 EE 08`, the instruction that
+[makes room for a cell](seed.md#where-the-copy-goes).
+The sector can now put 21 back on top and call `dup`.
+
+What if we were looking for `21`? A zero distance means the
+previous header's full address is in the four bytes **before**
+the tag. For `dup` those four bytes are zero. We've reached
+the end. Only now will the sector try to read a number.
+
+## Let a word read the next name
+
+The sector's scanner is private. Suppose we want to write a
+Forth word that gets to read the next token itself. The second
+file on the disk, `boot/reader.fth`, adds three words we can call.
+
+| Word | What it leaves |
+|---|---|
+| `key ( -- byte )` | The next byte, or zero at the end of input. |
+| `token ( -- addr length )` | The address and byte count of the next token. A zero count marks the end. |
+| `find ( addr length -- xt \| 0 )` | The address of the matching word's code, its **execution token** (`xt`), or zero for a miss. |
+
+Here `key` reads through `INPUT`, the cell at `state 32 +`.
+At first it holds the address of the next byte in memory.
+`token` calls `key` for each byte, consumes the ending separator
+and copies the token into a reusable **buffer** at `state 48 +`.
+We'll call the buffer `TIB`. For this word only a lone `\` starts a
+comment. Write a space after `\` and a newline at the end so
+both readers agree.
+
+The word `find` follows the same links we just traced. On a
+match it saves the tag address at `state 24 +` (`LAST_FOUND`)
+and returns the address just past the name. With `TIB 3` for
+`dup`, that still gives `0x7D4D`.
+
+**Try it.** Write `dup` in three boxes on paper. Now write `+`
+starting at the first box. The buffer gets no terminating zero.
+What are the three bytes in it now?
+
+```forth example=primitives stack=117
+token dup drop drop
+token + drop 1 + c@
+```
+
+Save this as `boxes.fth`. Run `python3 boot/lesson.py primitives boxes.fth`.
+In this exercise the sector still scans the program in place.
+Only the two explicit calls to `token` write into `TIB`.
 
 <details>
-<summary>Check the 12 bytes back and the five bytes forward</summary>
+<summary>Check the buffer and the stack</summary>
 
-The tag of `!` is hex `18`, or 24 in decimal. Shift the low bit out to get
-the distance to the previous tag. Here that gives 24 divided
-by 2, or 12 bytes.
+On the first line `token` reads `dup` as data. The two drops
+discard `TIB 3`. The second call reads `+` and leaves `TIB 1`.
+The three bytes now spell **`+up`**. Only the first byte counts.
 
-```text
-tag of !     0x08048165
-tag of dup   0x08048165 minus 12 = 0x08048159
-code of dup  0x08048159 + 2 + 3 = 0x0804815E
-```
+After `drop` we have the address. Adding 1 points to the second
+box. The word `c@` reads the byte for `u`, so expect **`stack 117`**.
 
 </details>
 
-The stack now holds `21 xt`. The seed takes the code address
-off the stack and calls it, leaving 21 on top for `dup` to copy.
-The next word, `+`, adds the copies.
-
-What if we wanted a different name? The zero tag on `dup` gives
-no distance. Instead, the four bytes **before** the tag hold the
-previous header's full address. For `dup` that address is zero,
-ending the search.
-
-Even `21` goes through `find`. Before lookup the seed saves
-`TIB` and the count on the return stack. When the search fails,
-it uses that saved pair to read the digits as a decimal number,
-leaving 21 on the data stack.
-
-<details>
-<summary>Source for dictionary lookup</summary>
-
-All 20 built-in words after `dup` save four bytes each by keeping
-the distance in the tag, 80 bytes in all.
-
-The search starts at `LATEST+4`. The upper half of the `LATEST` cell
-is zero, so its first byte works as a zero tag. Following the full
-link at offset −4 gives the address of the newest header.
-
-```hex0 chunk=seed-find
-;; --- find @ 0x299 --- header
-A6                          ; tag   = 166 (83 back to token)
-04                          ; nlen  = 4
-66 69 6E 64                 ; name  = "find"
-;; ----- find @ 0x29F  ( c-addr u -- xt | 0 )  look a name up
-;; Walks the chain from LATEST.  The first header whose nlen is u and
-;; whose name equals the u bytes at c-addr is the hit: its address goes
-;; into LAST_FOUND and its xt is the result.  Flags play no part.
-;; Enter the loop at LATEST+4.  The zero high half of that cell acts
-;; as a full-link tag, so the first step loads the pointer in LATEST.
-;; edx enters as the zero high half of u and stays zero.
-;; The library replaces the first five bytes with a jump to its own find.
-93                          ; xchg eax, ebx                 ; ebx = u
-AD                          ; lodsd
-95                          ; xchg eax, ebp                 ; ebp = c-addr
-AD                          ; lodsd                         ; discard the address's high half
-56                          ; push esi                      ; save the stack pointer past c-addr
-B8 0C 90 05 08              ; mov eax, LATEST+4
-;; .next:
-0F B6 08                    ; movzx ecx, byte [eax]         ; tag
-D1 E9                       ; shr ecx, 1                    ; distance, ignoring IMMEDIATE
-75 03                       ; jnz .back (rel8 = 0x2B3 - 0x2B0)
-8B 40 FC                    ; mov eax, [eax-4]              ; zero distance: take the full link
-;; .back:
-29 C8                       ; sub eax, ecx                  ; step back, or subtract zero
-74 17                       ; jz .done (rel8 = 0x2CE - 0x2B7)   ; end of the chain: return zero
-0F B6 48 01                 ; movzx ecx, byte [eax+1]       ; nlen
-39 D9                       ; cmp ecx, ebx                  ; compare all 32 bits of u
-75 EA                       ; jne .next (rel8 = 0x2A9 - 0x2BF)
-8D 78 02                    ; lea edi, [eax+2]              ; the header's name
-89 EE                       ; mov esi, ebp                  ; the requested name
-F3 A6                       ; repe cmpsb                    ; zero bytes leave the length comparison equal
-75 E1                       ; jne .next (rel8 = 0x2A9 - 0x2C8)
-A3 18 90 05 08              ; mov [LAST_FOUND], eax         ; the matched header
-97                          ; xchg eax, edi                 ; just past the name is the xt
-;; .done:
-5E                          ; pop esi
-EB 23                       ; jmp syscall6.return (rel8 = 0x2F4 - 0x2D1)
-
-```
-
-</details>
-
-Change `dup` to `DUP`. Will the seed reach `+`? Run this file
-with [the seed alone](start.md#try-the-first-file) and check
-both the output and the exit status.
-
-```forth example=seed status=2 output=DUP?\n
-21 DUP + 0 0 0 0 0 1 syscall6
-```
-
-The length matches. The first byte differs (`44` in hex for `D`,
-`64` for `d`). Lookup fails and `DUP` also fails as a decimal number.
-The seed writes `DUP?` and a newline to standard output, then exits
-with status 2 before reaching `+`.
+**Use the counted bytes before the next call to `token`.**
+Soon the interpreter itself will make that next call.
 
 ## Crossing into the kernel
 
-The seed appends the question mark and newline to `DUP` in the
-buffer. System call 4, **write**, takes the file descriptor, buffer
-address and byte count. The error handler puts the arguments
-directly into registers. Here are the equivalent inputs to
-`syscall6` for the two requests.
+What happens if we spell `dup` as `DUP`? The lengths match.
+The first byte differs (`44` in hex for `D`, `64` for `d`).
+The sector tries to read `DUP` as a number and halts on the
+first letter. To get a message, we need a way to write one.
+
+Let the boot continue. The sector compiles a library whose word
+`interpret` takes over the reading loop. Forth builds the kernel,
+then the kernel [calls back into Forth](boot.md#what-survives-a-second-call)
+to run our file. Now `key` gets bytes from a file and `INPUT`
+holds its file number. We can finally make a **system call**, a
+request to the kernel.
+
+Use `run` for that point in the boot. Here's how to give the
+kernel our answer from the first chapter.
+
+```sh
+status=0
+printf '%s\n' '21 21 + 0 0 0 0 0 1 syscall6' | python3 boot/lesson.py run - || status=$?
+printf 'exit %s\n' "$status"
+```
+
+Expect `exit 42`. The program itself prints nothing. The script
+watches the kernel's exit handler and returns the low eight bits
+of the value it receives to your shell as the **exit status**.
+We'll [test that limit](cc-program.md#one-byte-the-status-hides) with C.
+
+The word `syscall6` takes six arguments followed by a call number.
+The `1` on top selects exit, which uses just the first argument,
+our sum. The five zeros fill the unused places. The instruction
+`int 0x80` passes control to the kernel.
+
+Now save this as `case.fth` and run `python3 boot/lesson.py run case.fth`.
+Check the status immediately with `echo $?`.
+
+```forth example=library status=2 output=DUP?\n
+21 DUP + 0 0 0 0 0 1 syscall6
+```
+
+Expect `DUP?` and a newline, then status **2**. The library
+appends the question mark and newline to the name in `TIB`.
+It makes two system calls before we ever reach `+`.
 
 | Request | Stack, call number on top | What the kernel does |
 |---|---|---|
-| Write | `1 TIB 5 0 0 0 4` | Send five bytes to standard output (descriptor 1) |
-| Exit | `2 0 0 0 0 0 1` | End the process with status 2 |
+| Write | `1 TIB 5 0 0 0 4` | Send five bytes to standard output (file number 1). |
+| Exit | `2 0 0 0 0 0 1` | End the job with status 2. |
 
-The instruction `int 0x80` transfers control to the kernel. After a
-successful write, `syscall6` leaves the byte count on the stack.
-Exit never returns.
+A successful write leaves the byte count on the stack. Exit
+never returns.
 
 <details>
-<summary>Source for syscall6</summary>
+<summary>Which bytes reach my terminal?</summary>
 
-```hex0 chunk=seed-syscall
-;; --- syscall6 @ 0x2D1 --- header
-70                          ; tag   = 112 (56 back to find)
-08                          ; nlen  = 8
-73 79 73 63 61 6C 6C 36     ; name  = "syscall6"
-;; ----- syscall6 @ 0x2DB  ( a b c d e f n -- r )  int 0x80, call number n
-;; The arguments go in ebx, ecx, edx, esi, edi, ebp, each the low half of
-;; its cell; n is already in eax.  esi is an argument and the data-stack
-;; pointer, so it is saved on the return stack; nothing else is needed
-;; after the call.  r is eax sign-extended: a negative result is an error.
-8B 2E                       ; mov ebp, [esi]                ; f
-8B 7E 08                    ; mov edi, [esi+8]              ; e
-8B 56 18                    ; mov edx, [esi+24]             ; c
-8B 4E 20                    ; mov ecx, [esi+32]             ; b
-8B 5E 28                    ; mov ebx, [esi+40]             ; a
-56                          ; push esi
-8B 76 10                    ; mov esi, [esi+16]             ; d
-CD 80                       ; int 0x80
-5E                          ; pop esi
-83 C6 30                    ; add esi, 48                   ; seven cells in, one out
-;; .extend:
-99                          ; cdq                           ; edx = eax's sign bit, 32 times
-;; .return:
-C2 04 00                    ; ret 4
-
-```
+Like `sector`, `run` uses QEMU's debugger. At the kernel's write
+handler, `boot/lesson.py` reads the file number, address and count
+from the guest registers. For file 1 it copies the requested bytes
+from guest memory to your standard output. File 2 goes to standard
+error. This lets us check the job's requests separately from the
+rest of the boot messages.
 
 </details>
 
-You can now follow `dup` from three bytes in a file to a call
-that copies 21. The seed can reuse the buffer as soon as it has
-the code address.
-
-Does the seed have to look up `dup` every time it runs
-[`twice`](compiler-loop.md)? Once we know when the seed reads
-each name, we can predict what happens when we ask it to print
-`hello`. This time draw five boxes.
+We can now get from a name to a code address. Back at the
+sector, what happens when the name occurs [inside a definition](compiler-loop.md)?

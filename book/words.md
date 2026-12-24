@@ -4,7 +4,11 @@ Read each stack with the **top at the right**.
 `a b -- b a` means the word swaps the top two cells.
 Everything below them stays put. Each cell holds eight bytes.
 
-## The Linux seed
+## In the boot sector
+
+Use `python3 boot/lesson.py sector job.fth` from
+[`forth-bootstrap/`](start.md#try-the-first-file) to see the
+final stack. Here A stands for a valid address.
 
 <div class="word-reference">
 
@@ -14,24 +18,48 @@ Everything below them stays put. Each cell holds eight bytes.
 | `swap` | `a b -- b a` | `7 3 swap` leaves `3 7`. |
 | `drop` | `a --` | `7 3 drop` leaves `7`. |
 | `+` | `a b -- sum` | `7 3 +` leaves `10`. |
-| `*` | `a b -- product` | `7 3 *` leaves `21`. |
-| `/` | `a b -- quotient` | Unsigned. `7 3 /` leaves `2`. |
-| `0=` | `a -- flag` | `0 0=` sets every bit. Any other input gives zero. |
+| `nand` | `a b -- result` | Invert each bit of the bitwise AND. `0 0 nand` sets all bits. |
 | `!` | `value addr --` | `7 A !` stores 7 at address A. |
 | `@` | `addr -- value` | `A @` fetches that cell. |
-| `>r` | `a --` | Save a cell on the return stack. |
-| `r>` | `-- a` | Bring it back. |
+| `c!` | `value addr --` | `257 A c!` writes one byte with value 1. |
+| `state` | `-- addr` | `state @` reads the mode, 0 for interpret and 1 for compile. |
+| `:` | `--` | Read a name and start compiling a word. |
+| `;` | `--` | Write a return and resume interpretation. |
 
 </div>
 
-Here A stands for a valid address. [Within a word](seed.md#a-return-address-has-a-high-half-too),
+## After the first two files
+
+Use `python3 boot/lesson.py primitives job.fth`. The sector
+reads `boot/primitives.fth` and `boot/reader.fth` first.
+
+<div class="word-reference">
+
+| Word | Stack effect | Try it on paper |
+|---|---|---|
+| `*` | `a b -- product` | `7 3 *` leaves `21`. |
+| `/` | `a b -- quotient` | Unsigned. `7 3 /` leaves `2`. |
+| `0=` | `a -- flag` | `0 0=` sets every bit. Any other input gives zero. |
+| `c@` | `addr -- byte` | `A c@` reads a single byte. |
+| `>r` | `a --` | Save a cell on the return stack. |
+| `r>` | `-- a` | Bring it back. |
+| `key` | `-- byte` | Read the next byte or zero at the end. |
+| `token` | `-- addr length` | `token dup` leaves the buffer address and 3. |
+| `find` | `addr length -- xt` | Return a code address, or zero for a miss. |
+
+</div>
+
+[Within a word](seed.md#a-return-address-has-a-high-half-too),
 balance `>r` with `r>` before returning unless you mean to change
-where the return goes.
+where the return goes. The word `syscall6` is also defined now.
+Wait until the kernel runs before calling it.
 
 ## With the library
 
-Run a library file with `./seed-forth forth/010-lib.fth job.fth`.
-If you [use QEMU](start.md#try-the-first-file), put `qemu-i386` first.
+Use `python3 boot/lesson.py run job.fth` to boot through the
+kernel and run a job. Check its status with `echo $?`.
+[`syscall6`](reader.md#crossing-into-the-kernel) takes six
+arguments followed by the call number.
 
 <div class="word-reference">
 

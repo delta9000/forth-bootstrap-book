@@ -1,8 +1,8 @@
 # Read a number
 
-Let's move the 42 out of the compiler. Give it `42` on
-standard input, then `17`. Both digits change. How many
-bytes of the instruction will change?
+Let's move the 42 out of the compiler. Pipe `42` into `build`,
+then `17`. Both digits change. How many bytes of the instruction
+will change?
 
 After the [Bash setup](cc-first.md#set-up-the-file), try both.
 
@@ -25,15 +25,20 @@ How do we get from those two bytes to `2a`?
 Appending the 2 turns four ones into four tens. For each
 digit, multiply the value so far by ten and add the digit.
 
-Forth reads its words from a file. That leaves standard input
-(descriptor 0) free for `read-source`. It resets the source
-buffer, reads the bytes into it and saves the count in
-`cc-src-len`. The 20 is the error code if the buffer fills up.
+`build` puts the bytes from the pipe in the guest file `/input`.
+`read-source` resets the buffer and opens that file for reading.
+The first zero after `input-name` selects read-only access. The
+second supplies the unused mode. As in `send-file`, we save a
+copy of the descriptor for `close`.
 
 ```forth step=digits
+create input-name s, /input 0 c,
 : read-source
   cc-src-init
-  0 cc-src-buf cc-src-cap 20 cc-read-all cc-src-len ! ;
+  input-name 0 0 open
+  dup 0< if, 20 die then,
+  dup cc-src-buf cc-src-cap 20 cc-read-all cc-src-len !
+  close drop ;
 : require  0= if, 1 die then, ;
 : decimal
   cc-peek-char digit? require
@@ -41,6 +46,10 @@ buffer, reads the bytes into it and saves the count in
     10 * cc-next-char [char] 0 - +
   repeat, ;
 ```
+
+`cc-read-all` puts the bytes in `cc-src-buf` and leaves their
+count for us to store in `cc-src-len`. We use error code 20 if
+the file won't open or the buffer fills up.
 
 `require` stops the compiler with status 1 if its flag is false.
 We insist on a first digit before the loop. Otherwise empty
@@ -368,7 +377,7 @@ variable cc-nf-lens
   dup 9223372036854771712 > if, r@ cc-die then,
   4095 + 4096 / 4096 * r> drop ;
 \ The memory comes from the break (brk-alloc, forth/010-lib.fth, which
-\ answers 0 when it cannot give it): builder-hex0 has no mmap.
+\ answers 0 when it cannot give it): the kernel has no mmap.
 : cc-workspace-map ( bytes code -- address )
   >r r@ cc-workspace-round brk-alloc
   dup 0 <= if, r@ cc-die then, r> drop ;
@@ -376,7 +385,7 @@ variable cc-nf-lens
 \ ===========================================================================
 \ D. The C source files
 \ ===========================================================================
-\ The C source comes from files named beforehand: builder-hex0's
+\ The C source comes from files named beforehand: the kernel's
 \ descriptor 0 is the boot disk's command stream and never ends.
 \
 \ cc-input-file ( zaddr -- )  Add a NUL-terminated path to the list of C

@@ -1,10 +1,10 @@
-# From main to the shell
+# From main to the kernel
 
-Change the number in `return 42;`, compile again, and the shell
-can still report 42. Did we accidentally run the old file?
+Change the number in `return 42;` and compile again. We can still
+see `exit 42`. Did we accidentally run the old file?
 
 **What's the smallest integer above 42 that would do this?**
-[Try the puzzle now](#one-byte-the-shell-cannot-see) or follow
+[Try the puzzle now](#one-byte-the-status-hides) or follow
 the number out of `main` first. We'll need to see what happens
 after the [`ret` at `0xd7`](cc-statements.md#why-the-sign-extension-runs-twice).
 
@@ -16,9 +16,9 @@ has two addresses, each in a different process.
 | When | Address of the byte |
 |---|---|
 | Forth is building the file | `cc-out-buf + p` |
-| Linux has loaded the file | `0x08048000 + p` |
+| The guest kernel has loaded the file | `0x08048000 + p` |
 
-How does Linux know where to start? At file offset 24, the ELF
+How does the kernel know where to start? At file offset 24, the ELF
 header holds the four bytes `54 80 04 08`. Read them least
 significant byte first to get the entry address, `0x08048054`.
 Subtract the load address, `0x08048000`, and you get file offset
@@ -100,14 +100,15 @@ The processor uses `0x08048095` twice. It adds `0x2b` to find
 A [Forth word](seed.md#a-return-address-has-a-high-half-too)
 gets an eight-byte return cell and uses `ret 4` to discard its high half.
 
-The last row answers the [opening question](start.md). In Forth
-we gave `syscall6` the sum 42, five zeros and the call number 1.
-Here `eax` already holds 42 when `main` returns. The entry routine
-copies it to `ebx` **before** it reuses `eax` for the call number.
-At `int 0x80` both programs have 1 in `eax` and 42 in `ebx`.
-Those are the only two registers Linux needs for this call.
+The last row answers the [opening question](start.md).
+[`syscall6`](reader.md#crossing-into-the-kernel) put our sum in
+`ebx` and the call number in `eax`. Here `eax` already holds 42 when
+`main` returns. The entry routine copies it to `ebx` **before** it
+reuses `eax` for the call number. At `int 0x80` both programs have
+1 in `eax` and 42 in `ebx`. Those are the only two registers the
+kernel needs for this call.
 
-## One byte the shell cannot see
+## One byte the status hides
 
 Change only `42` in `int main(void) { return 42; }`.
 Choose the smallest larger number that gives the same exit
@@ -117,7 +118,7 @@ status. Mark the byte you think will change in the load
 <details>
 <summary>Hint about the exit status</summary>
 
-The shell sees the [low eight bits](start.md#read-the-stack).
+The lesson reports the low eight bits of the return value.
 How many different values fit in eight bits?
 
 </details>
@@ -144,12 +145,13 @@ Both rows start the number with `2a`, or 42. At offset
 206 (`0xce`) the second row adds one group of 256.
 
 The entry routine copies all 32 bits of `eax` to `ebx`.
-Linux receives 298, but only the low byte reaches the shell.
-The compiler could have written the old file again and still
-passed an exit status test.
+The kernel receives 298. At the kernel's exit handler,
+`boot/lesson.py` reads `ebx` from QEMU and keeps the low byte
+with `ebx & 255`. Checking just `exit 42` would let the compiler
+get away with writing the old file again.
 
 **Try it once more.** For `554`, predict the byte at offset
-206 and the number the shell will see.
+206 and the status we'll see.
 
 <details>
 <summary>Check the third file</summary>
@@ -159,7 +161,7 @@ int main(void) { return 554; }
 ```
 
 554 is 42 plus two groups of 256. Offset 206 holds `02`.
-The load is `b8 2a 02 00 00`. The shell still sees 42.
+The load is `b8 2a 02 00 00`. We still see `exit 42`.
 
 </details>
 
@@ -179,13 +181,9 @@ No teaching step is needed.
   for n in 298 554
   do
     printf 'int main(void) { return %s; }\n' "$n" > "$work/other.c"
-    "${runner[@]}" ./seed-forth forth/010-lib.fth tests/cc/job.fth \
-      "$work/other" "$work/other.c"
-    wc -c < "$work/other"
+    python3 boot/lesson.py cc "$work/other.c" -o "$work/other"
     od -An -tx1 -j204 -N12 "$work/other"
-    status=0
-    "${runner[@]}" "$work/other" || status=$?
-    printf 'exit %s\n' "$status"
+    python3 boot/lesson.py exec "$work/other"
     cmp -l "$work/answer" "$work/other" || test "$?" -eq 1
   done
 )
@@ -874,15 +872,15 @@ variable cc-native-frame-patch
 \ cc-native-entry ( -- )  Emit the entry stub of the program.
 \
 \ The stub runs first, at cc-entry-vaddr.  Linux needs none of its first
-\ two steps; builder-hex0, the kernel these programs are also for, does:
+\ two steps. The kernel we assemble in Forth needs both.
 \
-\ 1. The break.  builder-hex0 starts a program's break 0x20000 bytes past
+\ 1. The break.  The kernel starts a program's break 0x20000 bytes past
 \    its file image, whatever the bss needs, and zeroes memory whenever
 \    the break grows.  A larger bss would be wiped by the C library's first
 \    allocation, so the stub moves the break to the end of the bss first.
-\    Only upwards: builder-hex0 answers a request below the break by
+\    Only upwards: the kernel answers a request below the break by
 \    zeroing all memory above it, files included.
-\ 2. The stack.  builder-hex0 leaves the previous program's bytes below
+\ 2. The stack.  The kernel leaves the previous program's bytes below
 \    esp, and a program that reads an uninitialized local (tcc's getcwd
 \    buffer, which ends up in its debug output) would depend on them.  The
 \    stub zeroes cc-entry-stack-zero bytes below esp, after the two system
@@ -1275,7 +1273,7 @@ defer cc-ni-value-fwd
 \ caller-owned stack slot, and after the push below the first is at
 \ [esp+8].  The sixth argument travels in ebp, the caller's frame base, so
 \ that is saved.  The other registers hold nothing across a call, which
-\ builder-hex0 needs: some of its calls return with ebx or esi changed.
+\ the kernel needs: some of its calls return with ebx or esi changed.
 \ Nothing lives below esp either, where the kernel's own frame may land.
 
 create cc-native-name-syscall s, __native_syscall

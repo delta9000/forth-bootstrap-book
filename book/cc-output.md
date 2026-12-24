@@ -128,7 +128,7 @@ What if the number ends in two letters, as in `42LL`? Let's
 \
 \ Layout: 52-byte Elf32_Ehdr + 32-byte Elf32_Phdr (one PT_LOAD) = 84 bytes.
 \ Code begins at vaddr 0x08048054, file offset 84.  0x08048000 is where
-\ builder-hex0 puts a process and where Linux i386 programs traditionally
+\ the kernel puts a process and where Linux i386 programs traditionally
 \ load.
 \
 \ Depends on 030-cc-io.fth (x{, cc-emit-4le, cc-out-pos, cc-out-patch-4le).

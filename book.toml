@@ -1,7 +1,7 @@
 [book]
 title = "forth-bootstrap"
 authors = ["Ben Sandbrook"]
-description = "From a 512-byte Forth boot sector to TinyCC 0.9.26, with Linux exercises on the 854-byte seed"
+description = "One Forth from a 512-byte boot sector to TinyCC 0.9.26, with exercises in QEMU"
 src = "book"
 language = "en"
 

@@ -1,4 +1,4 @@
-"""Exercise the Bash helper with stand-ins for the extractor, seed and program."""
+"""Exercise the Bash helper with stand-ins for extraction and guest execution."""
 import os
 from pathlib import Path
 import shutil
@@ -37,29 +37,26 @@ if sys.argv[1] == 'unknown':
 print('published', sys.argv[1])
 """)
         self.cwd = self.root / "forth-bootstrap"
-        self.cwd.mkdir()
+        boot = self.cwd / "boot"
+        boot.mkdir(parents=True)
         self.trace = self.cwd / "trace"
-        runner = self.cwd / "runner"
-        runner.write_text("""#!/bin/sh
-if [ "$1" = ./seed-forth ]; then exec "$@"; fi
-test -x "$1" && cmp -s "$1" program || exit 1
-echo ran >> trace
-exit 42
-""")
-        runner.chmod(0o700)
         (self.cwd / "program").write_bytes(PROGRAM)
-        seed = self.cwd / "seed-forth"
-        seed.write_text("""\
-#!/bin/sh
-echo "$1" >> trace
-cat "$2" - >> trace
-cat program
-if [ -f refuse ]; then
-    echo 'bad input' >&2
-    exit 131
-fi
+        (boot / "lesson.py").write_text("""\
+from pathlib import Path
+import sys
+_, action, job, option, out = sys.argv
+assert (action, option) == ('build', '-o')
+assert Path(out).read_bytes() == b''
+with open("trace", "ab") as trace:
+    trace.write(Path(job).read_bytes() + sys.stdin.buffer.read())
+if Path("refuse").exists():
+    print("bad input", file=sys.stderr)
+    sys.exit(131)
+program = Path("program").read_bytes()
+Path(out).write_bytes(program)
+print(len(program))
+print("exit 42")
 """)
-        seed.chmod(0o700)
 
     def shell(self, commands, stdin="", status=0):
         env = dict(PATH=os.environ["PATH"], HOME=str(self.root), TMPDIR=str(self.root))
@@ -81,24 +78,18 @@ fi
         self.assertEqual(result.stdout, "unread\n")
         self.assertFalse(self.trace.exists())
 
-    def test_named_then_handwritten_with_runner_and_stdin(self):
+    def test_named_then_handwritten_preserve_exact_input(self):
         result = self.shell("""
-            wrap() { echo "wrapped ${1##*/}" >> trace; ./runner "$@"; }
-            runner=(wrap)
             build digits
             build <<< 17
-        """, "42\n")
+            cmp "$work/out" program && test ! -x "$work/out"
+        """, "42")
         self.assertEqual(result.stdout, REPORT * 2)
-        self.assertEqual(self.trace.read_text().splitlines(), [
-            "wrapped seed-forth", "forth/010-lib.fth", "published digits", "42",
-            "wrapped out", "ran",
-            "wrapped seed-forth", "forth/010-lib.fth", "handwritten", "17",
-            "wrapped out", "ran",
-        ])
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(self.trace.read_bytes(), b"published digits\n42handwritten\n17\n")
 
     def test_extraction_failure_does_not_reuse_last_build(self):
         result = self.shell("""
-            runner=(./runner)
             build emit
             build unknown
             rc=$?
@@ -106,19 +97,10 @@ fi
             exit "$rc"
         """, status=2)
         self.assertEqual(result.stdout, REPORT)
-        self.assertEqual(self.trace.read_text(), "forth/010-lib.fth\npublished emit\nran\n")
+        self.assertEqual(self.trace.read_text(), "published emit\n")
 
-    def test_empty_or_text_output_is_never_run(self):
-        for bad in (b"", b"#!/bin/sh\necho ran >> trace\n"):
-            with self.subTest(output=bad):
-                (self.cwd / "program").write_bytes(bad)
-                result = self.shell("build", status=1)
-                self.assertIn("Expected an ELF", result.stderr)
-                self.assertNotIn("ran", self.trace.read_text())
-
-    def test_compiler_failure_never_runs_even_executable_output(self):
-        result = self.shell("runner=(./runner)\nbuild emit\ntouch refuse\nbuild", status=131)
+    def test_compiler_failure_preserves_diagnostic_and_status(self):
+        result = self.shell("build emit\ntouch refuse\nbuild", status=131)
         self.assertEqual(result.stdout, REPORT)
         self.assertEqual(result.stderr, "bad input\n")
-        self.assertEqual(self.trace.read_text(), "forth/010-lib.fth\npublished emit\nran\n"
-                                                "forth/010-lib.fth\nhandwritten\n")
+        self.assertEqual(self.trace.read_text(), "published emit\nhandwritten\n")

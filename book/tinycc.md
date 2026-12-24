@@ -31,7 +31,7 @@ with `app` only **after** it sees `#define main app`.
 
 The first `main` keeps its name. The preprocessor renames the
 second one to `app`. The entry routine calls the wrapper, which
-adds the 1 from `setup` to the 42 from `app`. The shell sees **43**.
+adds the 1 from `setup` to the 42 from `app`. The wrapper returns **43**.
 
 </details>
 
@@ -71,19 +71,15 @@ then fills in the distance when it reaches the renamed function.
 <summary>Build the wrapper and inspect the call</summary>
 
 Save the C file as `wrapper.c` in `forth-bootstrap/`. Use the
-[same compiler job](load.md#try-it) as before. Under QEMU, prefix
-both `./seed-forth` and `"$wrapper_dir/wrapper"` with `qemu-i386`.
+[same compiler job](load.md#try-it) as before.
 
 ```sh
 wrapper_dir=$(mktemp -d)
 (
   set -eu
-  ./seed-forth forth/010-lib.fth tests/cc/job.fth "$wrapper_dir/wrapper" wrapper.c
-  wc -c < "$wrapper_dir/wrapper"
+  python3 boot/lesson.py cc wrapper.c -o "$wrapper_dir/wrapper"
   od -An -tx1 -j144 -N5 "$wrapper_dir/wrapper"
-  status=0
-  "$wrapper_dir/wrapper" || status=$?
-  printf 'exit %s\n' "$status"
+  python3 boot/lesson.py exec "$wrapper_dir/wrapper"
 )
 ```
 
@@ -151,15 +147,15 @@ passes the command line to TinyCC and gives its result to `exit`.
 <details>
 <summary>Compare the two Forth jobs</summary>
 
-As in [the small job](load.md), arguments 3 and 4 supply the output
-and input paths. Arguments 5 and 6 tell the preprocessor where to
-find the Mes headers.
+[The small job](load.md) names `/out` and `/src/input.c` in Forth.
+This job gets its output and input paths from arguments 3 and 4.
+Arguments 5 and 6 tell the preprocessor where to find the Mes headers.
 
 ```forth file=tinycc/jobs/tcc-first.fth
-\ tinycc/jobs/tcc-first.fth -- the i386 seed's job that compiles the
+\ tinycc/jobs/tcc-first.fth -- the Forth job that compiles the
 \ first tcc.
 \
-\     seed-forth forth/010-lib.fth tinycc/jobs/tcc-first.fth \
+\     /seed-forth /boot/start.fth /tinycc/jobs/tcc-first.fth \
 \         OUT SOURCE INCLUDE INCLUDE-LINUX
 \
 \ The library reads this file because it is the second argument, and the
@@ -180,8 +176,8 @@ include tinycc/tcc-compile.fth
 
 The first two lines of the body of `tcc-main` match `tool-main`
 exactly. The third calls a different file writer. It requests mode
-0600 when creating the file. The host build script can now use the
-newly built `chmod` to make it executable.
+0600 when creating the file. The guest kernel ignores the mode,
+so `kaem` can run `tcc-mes` as soon as Forth closes the file.
 
 ```forth file=tinycc/tcc-compile.fth
 \ tinycc/tcc-compile.fth -- the native-mode driver that compiles the
@@ -446,7 +442,7 @@ on paper, [draw the path from memory](#rebuild-the-path-from-memory).
 ## Reproduce the boot
 
 Start in the pinned `forth-bootstrap/` checkout on x86-64 Linux
-with Python 3, Bash, Git, GNU binutils, coreutils, `curl` and QEMU
+with Python 3.11 or later, Bash, Git, GNU binutils, coreutils, `curl` and QEMU
 system emulation. Allow 4 GiB for the guest. **Save any previous
 results you want to keep.** The build removes and recreates
 `build-out/boot/tinycc/`, including its logs and exports.
@@ -455,8 +451,8 @@ results you want to keep.** The build removes and recreates
 git submodule update --init vendor/stage0-posix vendor/mescc-tools
 git -C vendor/stage0-posix submodule update --init M2libc mescc-tools-extra
 git -C vendor/mescc-tools submodule update --init M2libc
-python3 tools/fetch-archives.py $(awk '{print $2}' tinycc/SOURCES)
-./check-all.sh --forth
+python3 tools/fetch-archives.py
+./check-all.sh
 ```
 
 Expect `resident Forth: 15 jobs` and `one-boot-check: OK, 32 files`.
@@ -465,6 +461,18 @@ The guest overwrites its first sectors with the results.
 Compare the first four lines of `export.sha256` in that directory
 with the first four in `published.sha256`. The first two pairs
 should differ and the last two should match.
+
+Can you find the call to `main` in the guest's first compiler?
+The first export starts with the 28-byte line
+`src 975624 /usr/bin/tcc-mes` including its newline. Skip that
+line and another 144 bytes to get to offset `0x90` in the file.
+
+```sh
+od -An -tx1 -j172 -N5 build-out/boot/tinycc/disk.img
+```
+
+Expect `e8 2a 10 00 00`. That's the call we worked out at the
+start of the chapter.
 
 In the [sector exercise](boot.md#what-can-one-sector-do) we
 doubled 21 in Forth. Give the installed `tcc` the same calculation
@@ -475,13 +483,49 @@ int twice(int n) { return n + n; }
 int main(void) { return twice(21); }
 ```
 
-With QEMU user emulation installed, run `python3 tests/tinycc/answer.py`
-on your own successful build. This part runs on the host with
-your permissions. The script checks the six files it
-needs against the published digests, then runs the guest's TinyCC
-under `qemu-i386`. TinyCC links our functions with the guest's
-startup files and libraries. The script runs the resulting program
-under `qemu-i386` too. Look for `guest TinyCC: twice(21) exited 42`.
+Run `python3 tests/tinycc/answer.py` after the build. It checks the
+six files it needs against the published digests, then puts them
+and the C source on a fresh exercise disk. TinyCC links our
+functions with the startup files and libraries. The guest kernel
+runs the result. Look for `guest TinyCC: twice(21) exited 42`.
+
+<details>
+<summary>How does Forth start TinyCC with eleven arguments?</summary>
+
+The built-in shell gives a program just one argument after its
+name. But a Forth job can ask the kernel to replace it with a
+different program. That's system call 11, `execve`. We supply the
+name of the executable, a list of pointers to argument strings
+and an empty list of environment strings.
+
+```forth file=tests/tinycc/answer.fth
+\ execve reads consecutive four-byte pointers. Each ! stores a pointer
+\ and four zero bytes, so the list always ends with a null pointer.
+create args 12 4 * allot
+variable next-arg
+args next-arg !
+: arg,  here s, 0 c, next-arg @ ! 4 next-arg +! ;
+arg, /tcc
+arg, -nostdlib arg, -static arg, -o arg, /out
+arg, /crt1.o arg, /crti.o arg, /answer.c
+arg, /libc.a arg, /libtcc1.a arg, /crtn.o
+args ptr@ args next-arg @ 0 0 0 11 syscall6
+1 die
+```
+
+Why does `next-arg` advance by **four** when `!` writes **eight**?
+The guest uses 32-bit pointers. The low half of the cell holds
+the address of the string we just copied. Its high half is zero.
+The next pointer overwrites those zeros. After the last argument,
+`next-arg @` points to the final zero, so it also serves as the
+address of the empty environment list.
+
+`args ptr@` reads the pointer to `/tcc`. The first argument is
+that same name. On success TinyCC takes over and the Forth job
+never reaches `1 die`. When TinyCC exits, the kernel can run
+`/out` just as it did in the [first C lesson](cc-first.md).
+
+</details>
 
 <details>
 <summary>Catch the first TinyCC in memory before Forth writes it</summary>
@@ -497,69 +541,11 @@ those 975,624 bytes in memory. Look for `92d11438` again.
 
 </details>
 
-<details>
-<summary>Compare with the Linux exercises or the default builder-hex0 boot</summary>
-
-For these commands, fetch the rest of the submodules and the
-builder-hex0 archive.
-
-```sh
-git submodule update --init --recursive
-python3 tools/fetch-archives.py
-```
-
-**On the host.** With native IA32 support, run
-`tinycc/build-first-tcc.sh`. Expect a 975,624-byte first compiler
-with digest prefix `92d11438`. To check the call at `0x90` (144 in
-decimal), run
-
-```sh
-od -An -tx1 -j144 -N5 build-out/tinycc/tcc-first
-```
-
-Expect `e8 2a 10 00 00`. For the host replay, run `tests/tinycc/junction-check.sh`.
-It needs working bubblewrap namespaces. Bash runs the extracted
-commands under Linux. This checks the transition to the published
-files without booting builder-hex0.
-
-**Boot builder-hex0.** Allow room for a 4 GiB guest. With native IA32 support and
-writable `/dev/kvm`, run `tests/tinycc/one-boot-check.sh`. Otherwise,
-with both QEMU user and system emulation installed, run
-
-```sh
-I386_RUNNER=qemu-i386 QEMU_ACCEL=tcg tests/tinycc/one-boot-check.sh
-```
-
-The first setting runs i386 programs that prepare the disk on the
-host. The second runs the guest in software. Either way, look for
-`one-boot-check: OK, 32 files`. Adding `--probe` checks prerequisites
-without doing the build.
-
-</details>
-
 <details id="the-first-job-on-either-disk">
-<summary>How the default builder-hex0 boot selects the same jobs</summary>
+<summary>Read the job that builds kaem</summary>
 
-On the direct boot (`--forth`), the library stays in memory and
-`/boot/start.fth` holds just the job that builds `kaem`.
-
-The default boot starts with builder-hex0's 512-byte sector.
-It assembles the kernel from hexadecimal text. Before the two
-shell commands above, this kernel runs one extra command.
-
-```text
-hex0 /seed/000-seed.hex0 /seed-forth
-```
-
-Here `/seed-forth` is the 854-byte executable from the exercises.
-The host checks it against [the seed pin](start.md#try-the-first-file).
-Both boots use Forth to build `tcc-mes` and check the same 31
-build products. Only `/seed-forth` differs.
-The shell can pass only one argument, so the disk writer puts the
-library and the first job in `/boot/start.fth`, separated by a
-newline.
-
-On either disk, `2 arg` gives zero on the first call. Forth reads
+The library stays in memory. The disk writer puts the following
+job in `/boot/start.fth`. On the first call, `2 arg` gives zero. Forth reads
 the job that builds `kaem`. Compare the start of the next call,
 this time from `kaem`.
 
@@ -573,7 +559,7 @@ before it can build `kaem` again.
 
 ```forth file=tinycc/jobs/build-kaem.fth
 \ tinycc/jobs/build-kaem.fth -- compile kaem on the first Forth run.
-\ The seed reads the library and this job together in /boot/start.fth.
+\ Only the appendix boot puts the library in /boot/start.fth too.
 \ The resident Forth already has the library, so its file holds just
 \ this job.  Later runs must stop here if the job in argument 2 returns.
 : boot-only  2 arg if, bye then, ; boot-only
@@ -629,7 +615,7 @@ live-bootstrap published.
 Back to [our first question](start.md). Where did the system
 call go? In the 226-byte program, `main` returned to
 [`0x95` in the entry routine](cc-program.md#start-the-executable).
-That routine handed 42 to Linux. We could move `main` and still
+That routine handed 42 to the kernel. We could move `main` and still
 come back to the same place.
 
 In our last program, the startup code and C library that TinyCC

@@ -1,6 +1,6 @@
 # Give main a caller
 
-If `main` gives 42 back to its caller, who tells Linux to exit?
+If `main` gives 42 back to its caller, who makes the exit call?
 Predict the status we'll see when we take the exit instructions
 out of `main`.
 
@@ -16,7 +16,7 @@ byte check below.
 
 Our nine exit bytes now belong to a small **entry routine**.
 It calls `main`, waits for the result in `eax` and hands that
-result to Linux. Follow the call down to `main` and back up
+result to the kernel. Follow the call down to `main` and back up
 to the instruction just after the call.
 
 ```text

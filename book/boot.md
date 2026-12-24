@@ -1,8 +1,12 @@
 # The library survives the boot
 
-On the [direct boot](start.md#the-whole-bootstrap-on-one-page),
-Forth builds the kernel. Then the kernel asks Forth to run
-the same file twice, clearing the job's memory between calls.
+The [jump we wrote into `find`](arena.md#which-definition-is-in-use)
+leads into a job's working memory. The kernel clears that memory
+between jobs. How can it safely ask Forth to read the next file?
+
+Let's run one file twice on the same boot. These two commands
+go on the guest disk. The job uses the library as it stands so
+we can see what survives even without patching `find`.
 
 ```text
 /seed-forth /answer.fth
@@ -28,7 +32,7 @@ On the first call, `runs @` gives 1. What will the second call
 print if `runs @` gives 1 again? What if it gives 2?
 Predict the index each time.
 
-With the [QEMU setup from the first chapter](start.md#the-whole-bootstrap-on-one-page),
+With the [QEMU setup from the first chapter](start.md#try-the-first-file),
 run this command **once** from `forth-bootstrap/`. Both calls
 happen on the same boot. Look for the number after each
 `/answer.fth` on the console.
@@ -64,14 +68,13 @@ are the only program we supply in executable form on the disk.
 The code in `boot/sector.s` reads sectors 1 through 256 into
 memory, switches the processor to 32-bit mode and starts reading
 Forth text. The first eleven words include `:`, `dup`, `+` and `;`.
-As in the exercises, `21` is decimal and each cell holds 64 bits.
-The calling convention is the same too. The top cell lives in
-`edx:eax` and a padded return address takes one cell.
+This is where we started with [`21 21 +`](start.md). The top cell
+lives in `edx:eax` and a padded return address takes one cell.
 
 ## What can one sector do?
 
-Give the sector the same definition we used in the exercises.
-Before it reads a single line of the library, it can compile
+Return to the [first definition](compiler-loop.md#where-the-first-call-lands).
+Before it reads a single line of the library, the sector can compile
 `twice` and leave 42 on the stack.
 
 ```forth
@@ -730,8 +733,8 @@ code: find
 
 </details>
 
-The sector starts reading the same `forth/010-lib.fth` we used on
-Linux. Partway through, [`interpret`](control.md#who-reads-the-next-token)
+The sector starts reading `forth/010-lib.fth`. Partway through,
+[`interpret`](control.md#who-reads-the-next-token)
 takes over. Now we can write hex numbers like `$89`. There are
 no files yet. [`start-files`](control.md#crossing-a-file-boundary)
 sees a zero argument pointer, so `key` keeps reading from memory.
@@ -796,8 +799,8 @@ How can the kernel call back into the Forth that built it?
 Before assembly, `boot/resume.fth` saved the address of `enter` at
 `0x9700`. The kernel gives file number 4 the name `/seed-forth`.
 When asked to run that file, the kernel uses the saved address like
-a function pointer in C. It jumps to `enter` without loading the
-854-byte ELF from the Linux exercises.
+a function pointer in C. It jumps to `enter` in the dictionary
+we've just built.
 
 The kernel reads files and commands from sector 257 onward.
 That's where it finds our two calls to `/seed-forth`.
@@ -815,6 +818,18 @@ previous job [installed faster words](arena.md#which-definition-is-in-use)
 in its working memory. The library would still contain jumps
 into cleared memory. So `resume` first restores the bytes
 those jumps replaced.
+
+<details>
+<summary>What if two jumps changed the same address?</summary>
+
+Each time a job uses `native!`, `remember` logs the address and
+eight original bytes before the five-byte jump goes in. The log
+holds 255 entries. Restoring them in reverse order undoes the
+second jump first and the original change last. `unpatch` itself
+must still work with the jumps in place. It uses the sector's
+`+` to step backward, since even `1-` might point to cleared code.
+
+</details>
 
 Before assembly, Forth saved a link to the newest resident word.
 Now `resume` puts that link back at the head of the dictionary.
@@ -945,5 +960,5 @@ belong to that job, just like `twice` and `answers`. It can call
 the resident `cell[]` as it writes a new executable.
 
 What goes into that file if all the program does is return 42?
-Let's [build the first few bytes](cc-first.md) on Linux, where
-we can inspect them before we run them.
+Let's [build the first few bytes](cc-first.md) and inspect the
+instructions our Forth writes for the kernel to run.

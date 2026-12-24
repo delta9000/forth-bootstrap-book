@@ -280,8 +280,8 @@ wc -c < "$work/out"
 ```
 
 Expect `cc: line 1: error 131` on standard error, `stopped at 131`
-and a count of zero. The shell opened `"$work/out"` before
-starting Forth. The compiler stopped before it wrote a byte.
+and a count of zero. `build` cleared `"$work/out"` first.
+The compiler stopped before it could write `/out` in the guest.
 
 Why refuse such small numbers? The `LL` makes `84LL` a
 `long long`. C converts 2 to that same type **before dividing**.
@@ -297,7 +297,7 @@ At `/`, `product` uses `cc-save-left` to keep the type of
 `cc-last-expr-type` with the code for `int`. Now
 `cc-expr-save-types` uses both types to choose `long long`.
 
-The seed can divide two 64-bit Forth cells. Here we're asking
+Forth can divide two 64-bit cells. Here we're asking
 `cc-native-binop-emit` to write instructions for a C program.
 It refuses the 64-bit operation.
 

@@ -21,10 +21,10 @@ jobs:
         with:
           submodules: true
           persist-credentials: false
-      - name: Initialize pinned seed assembler
+      - name: Install the system emulator
         run: |
-          git -C forth-bootstrap submodule update --init vendor/stage0-posix
-          git -C forth-bootstrap/vendor/stage0-posix submodule update --init bootstrap-seeds
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 seabios
       - uses: actions/setup-node@v4
         with:
           node-version: "22"

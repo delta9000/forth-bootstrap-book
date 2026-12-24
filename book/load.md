@@ -16,8 +16,8 @@ Keep `"$work/out"`. It holds your compiler's answer.
 <details>
 <summary>Recreate the first file after a break</summary>
 
-Repeat the [Bash setup](cc-first.md#set-up-the-file) through the
-QEMU choice. Then run just this step.
+Repeat the [Bash setup](cc-first.md#set-up-the-file).
+Then run just this step.
 
 ```sh
 printf '%s\n' 'int main(void) { return 42; }' | build main
@@ -30,24 +30,21 @@ use plain `build` to run your own version of this step.
 
 ## Rebuild the reference
 
-The bootstrap's compiler reads a named file. Give it the same
-line and keep the result as `"$work/answer"`. You can run this
-block on its own after the [Bash setup](cc-first.md#set-up-the-file)
-whenever a later chapter needs the reference.
+Give the bootstrap's compiler the same line. This time,
+keep the result as `"$work/answer"`. You can run this block
+after the [Bash setup](cc-first.md#set-up-the-file) whenever
+a later chapter needs the reference.
 
 ```sh
 (
   set -eu
   printf '%s\n' 'int main(void) { return 42; }' > "$work/answer.c"
-  "${runner[@]}" ./seed-forth forth/010-lib.fth tests/cc/job.fth \
-    "$work/answer" "$work/answer.c"
-  wc -c < "$work/answer"
+  python3 boot/lesson.py cc "$work/answer.c" -o "$work/answer"
 )
 ```
 
-Expect `226`. Under QEMU you may wait a minute for the number.
-Has this new file run yet? Could a different file have the
-same length?
+Expect `226`. Has this file run yet? Could a different file
+have the same length?
 
 ## Compare every byte
 
@@ -55,31 +52,29 @@ same length?
 (
   set -eu
   cmp "$work/out" "$work/answer"
-  status=0
-  "${runner[@]}" "$work/answer" || status=$?
-  printf 'exit %s\n' "$status"
+  python3 boot/lesson.py exec "$work/answer"
 )
 ```
 
 `cmp` stays silent if every byte matches. Then expect `exit 42`.
+If a byte differs, `set -e` stops the block before `exec`.
 The compilers share code. A match checks how we put those
 pieces together for this one input.
 
-When `wc -c` printed 226, the new program had yet to run.
-The seed compiled the Forth words of the C compiler into its
-dictionary, ran them on `answer.c` and wrote `answer`, an ELF
-file that Linux can load.
-When the seed exited, Linux reclaimed the whole dictionary and
-the compiler's [arena](arena.md#reserving-space-for-the-compiler).
-On the [direct boot](boot.md#what-survives-a-second-call) the library
-would survive for the next job. Either way, the bytes we count
-belong to the file the job left behind.
+We just separated two jobs that `build` does in one boot.
 
-The shell then runs `"$work/answer"` in a new process that calls
-`main`. Why add `|| status=$?` here? With `set -e`, a mismatch
-stops the block before we run the program. We expect a nonzero
-status from `answer`, so we catch it with `||` and save it in
-`status`. That's where `printf` gets 42.
+1. **Compile.** `cc` puts `answer.c` on the guest disk as
+   `/src/input.c`. The kernel calls back into Forth, which loads
+   the C compiler and writes `/out`. We get a copy in
+   `"$work/answer"` and the size in bytes. The guest hasn't run
+   the new program.
+2. **Run.** `exec` boots a fresh guest with that copy. The
+   kernel loads the file and jumps to its first instruction.
+   The program calls `main` and exits. We see the status.
+
+The Forth library [survives between jobs](boot.md#what-survives-a-second-call)
+within a boot. What made it from one boot to the next here?
+Just the 226 bytes we saved.
 
 If you see `cc: line`, the compiler stopped first. Its line number
 counts through the preprocessed input, including inserted files.
@@ -127,15 +122,27 @@ the Forth program treats them as data.
 
 ## Where does compilation end?
 
-The library opens `tests/cc/job.fth`. Its first line of code,
-`include forth/layers.fth`, loads the compiler, starting with
-the layer we used for [`choose`](arena.md). The job takes the output path
-from argument 3 and the C source path from argument 4, counting
-`./seed-forth` as zero. It then runs the **driver**,
-`tinycc/tool-compile.fth`, which puts the steps in order. Its
-call to `cc-arena-map` gives the compiler a fresh 8 MiB arena.
-The original 32 KiB stays in the dictionary. No entries move.
-The next allocation starts at offset 0 in the new space.
+Here's the whole job the kernel gives Forth for `cc`.
+
+```forth file=boot/lesson.fth
+include forth/layers.fth
+create tool-output s, /out 0 c,
+create lesson-source s, /src/input.c 0 c,
+lesson-source dup zlen cc-prep-source-name
+lesson-source cc-input-file
+include tinycc/tool-compile.fth
+```
+
+The first `include` loads the compiler, starting with the layer
+we used for [`choose`](arena.md). We give it the input name twice.
+`cc-prep-source-name` remembers where to look for nearby headers.
+`cc-input-file` puts the file on the list to read.
+
+The last `include` runs the **driver**, the code that puts the
+steps in order. Its call to `cc-arena-map` gives the compiler a
+fresh 8 MiB arena. The original 32 KiB stays in the dictionary.
+No entries move. The next allocation starts at offset 0 in the
+new space. Here's how the driver finishes.
 
 ```forth excerpt=tinycc/tool-compile.fth lines=29-33
 : tool-main
@@ -146,33 +153,14 @@ tool-main
 ```
 
 The first `tool-main` names the word we're defining. The last
-`tool-main` runs it. Only now does `cc-load-files` read `answer.c`.
+`tool-main` runs it. Only now does `cc-load-files` read `/src/input.c`.
 The driver preprocesses the input, prepares storage and writes
 the ELF headers. Once `cc-native-program` generates the code and
 `cc-finalize-globals` finishes the data, `cc-finalize-elf` can fill
-in the sizes. `tool-write-output` writes the file. `bye` ends Forth.
+in the sizes. `tool-write-output` writes `/out`. `bye` ends the job.
 
 <details>
-<summary>Source for the job and the compiler load order</summary>
-
-The first `include` loads the definitions below. The job uses
-argument 4 twice, first to locate nearby headers and then to
-register the input file. The last `include` runs the driver.
-
-```forth file=tests/cc/job.fth
-\ tests/cc/job.fth -- the seed's job that compiles one test program.
-\
-\     seed-forth forth/010-lib.fth tests/cc/job.fth OUT SOURCE
-\
-\ tinycc/jobs/tool.fth without M2libc's system-call layer: the
-\ compiler reads SOURCE alone, so a test supplies what it calls.  The
-\ driver is the tools' (tinycc/tool-compile.fth).
-include forth/layers.fth
-: tool-output  3 arg ;
-4 arg dup zlen cc-prep-source-name
-4 arg cc-input-file
-include tinycc/tool-compile.fth
-```
+<summary>Source for the compiler load order</summary>
 
 ```forth file=forth/layers.fth
 \ forth/layers.fth -- the files of the C compiler, in load order.
@@ -210,7 +198,7 @@ next write starts at the first unwritten byte.
 \ M2libc: a source-preparation tool, kaem, or a test.
 \
 \ The caller is tinycc/jobs/tool.fth, tinycc/jobs/build-kaem.fth or
-\ tests/cc/job.fth.  Each loads forth/layers.fth, defines tool-output
+\ boot/lesson.fth or tests/cc/job.fth. Each loads forth/layers.fth, defines tool-output
 \ to return the NUL-terminated output path, gives the unit's name to
 \ cc-prep-source-name for quoted includes and lists the C inputs with
 \ cc-input-file.  This driver uses M2libc's include paths and writes

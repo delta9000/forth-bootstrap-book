@@ -1,6 +1,6 @@
 # An executable in 98 bytes
 
-What would you put in a file to make Linux report 42?
+What would you put in a file to make a program exit with 42?
 
 ```c
 int main(void) { return 42; }
@@ -18,22 +18,24 @@ ourselves. By the time `main` has a caller we'll be able to
 
 ## Set up the file
 
-Use Bash and GNU `cmp` (from diffutils) in `forth-bootstrap/`
-with the [Linux seed built](start.md#try-the-first-file).
-Run this line once per shell. It saves the path to a fresh
-directory in `work` and defines `build`. It reads no input and runs no compiler.
+Use the [same QEMU setup](start.md#try-the-first-file) with
+Bash, Python 3.11 or later, coreutils and `cmp` from diffutils.
+In `forth-bootstrap/`, run this line once per Bash session.
+It saves the path to a fresh directory in `work` and defines
+`build`. It runs no compiler.
 
 ```sh
 source ../tools/lesson.sh
 ```
 
-If you need QEMU, follow that line with `runner=(qemu-i386)`.
-The examples share the bootstrap's trusted-input assumptions.
-Use source you trust. Under QEMU a later step can take a minute.
+Give `build` a step name to try the code from the book.
+Each build starts at the boot sector. In that one boot,
+Forth writes a program and the guest kernel runs it. We get a
+copy of the file in `"$work/out"` to inspect. Use only source
+you trust. A later step can take a minute in QEMU.
 
-To try a published step, give `build` its name. This uses
-Python 3.11 or later. Can our program run before the compiler
-knows how to read even one digit?
+Can our program run before the compiler knows how to read
+even one digit?
 
 ```sh
 build emit
@@ -62,10 +64,9 @@ with `build` **without a name**. For example, replace
 `build math` with `build` and keep the same input. Neither
 kind of build writes to `"$mine"`.
 
-If a word is missing, the seed can stop with status 2.
-Its [message](reader.md#crossing-into-the-kernel) goes to
-standard output. Check `od -c "$work/out"` for the name and
-a question mark.
+If you see a word followed by `?`, check its spelling and the
+order of your definitions. Forth has to [find a word](reader.md)
+before it can compile a call to it.
 
 </details>
 
@@ -75,7 +76,6 @@ a question mark.
 ```sh
 # Source from forth-bootstrap/ in Bash. No build runs during setup.
 work=$(mktemp -d) || return 1
-runner=()
 mine="$HOME/forth-notes/cc.fth"
 
 build() (
@@ -86,46 +86,38 @@ build() (
     job="$work/lesson.fth"
     python3 ../tools/steps.py "$1" > "$job" || exit $?
   fi
-  "${runner[@]}" ./seed-forth forth/010-lib.fth \
-    "$job" > "$work/out" || exit $?
-  if ! printf '\177ELF' | cmp -s -n 4 - "$work/out"; then
-    echo "Expected an ELF file in $work/out" >&2
-    exit 1
-  fi
-  wc -c < "$work/out"
-  chmod +x "$work/out" || exit $?
-  status=0
-  "${runner[@]}" "$work/out" || status=$?
-  printf 'exit %s\n' "$status"
+  python3 boot/lesson.py build "$job" -o "$work/out"
 )
 ```
 
 `python3 ../tools/steps.py emit` prints the definitions and
-run line from this chapter. It needs Python 3.11 or later.
-The script copies the marked blocks in reading order.
+run line from this chapter. The script copies the marked
+blocks in reading order.
 It never runs Forth or supplies missing code.
 
-`build` clears the previous output before it extracts any code.
-A compiler failure stops the build. On success `cmp` checks the
-first four bytes for the ELF signature, then we count the bytes
-and run the file. A signature alone can't tell us the file is safe.
+`build` clears the previous output before extracting any code.
+The parentheses keep `set -eu` inside the function.
+`boot/lesson.py build` runs the job in QEMU. It copies a pipe
+or file unchanged and takes an empty input if you're at a terminal.
+That's why `build emit` won't wait for you to type.
 
-The program itself can return a nonzero status. The last `||`
-saves that status for `printf`. The parentheses keep `set -eu`
-inside the function.
+A compiler error stops the build and gives Bash the compiler's
+status. On success the helper prints the file size and the
+program's exit status. A successful build returns zero to Bash
+even when the program returns 42.
 
 </details>
 
 ## Work backward from exit
 
-In the [first exercise](start.md#read-the-stack) we gave
-`syscall6` the status 42 and the call number 1. We can do
+In [the system call exercise](reader.md#crossing-into-the-kernel)
+we gave `syscall6` the status 42 and the call number 1. We can do
 the same job in nine bytes if someone leaves 42 in `eax` for us.
 
 | Bytes in hex | Instruction | Why here? |
 |---|---|---|
 | `89 c3` | `mov ebx, eax` | Save the status before we reuse `eax`. |
-| `b8 01 00 00 00` | `mov eax, 1` | Select the i386 Linux exit call. |
+| `b8 01 00 00 00` | `mov eax, 1` | Select the kernel's exit call. |
 | `cd 80` | `int 0x80` | Ask the kernel to perform it. |
 
 How do we put 42 in `eax`? We already have an instruction that puts
@@ -135,11 +127,11 @@ a number there. Copy the middle row and change its four-byte
 
 ## Give the instructions a home
 
-Linux needs to know what to load and where to start. The
-[Linux seed](seed.md) is itself an **ELF** file. We'll use
-the same format. In our file, 52 bytes describe the executable
-and 32 describe the region of memory to load. The first
-instruction follows those 84 bytes.
+The kernel needs to know what to load and where to start.
+We'll write an **ELF** file, short for Executable and Linkable
+Format. In our file, 52 bytes describe the executable and 32
+describe the region of memory to load. The first instruction
+follows those 84 bytes.
 
 `c,` adds a byte to the Forth dictionary. We want a separate
 buffer for the program we're writing. `cc-emit-byte` writes to
@@ -178,18 +170,34 @@ size in memory. We have no extra data, so both should be
 those four bytes without moving the end of the buffer.
 
 ```forth step=emit
+create output-name s, /out 0 c,
 : send-file
-  1 cc-out-buf cc-out-pos @ write
-  cc-out-pos @ <> if, 122 die then, ;
+  output-name 577 493 open
+  dup 0< if, 121 die then,
+  dup cc-out-buf cc-out-pos @ write
+  cc-out-pos @ <> if, 122 die then,
+  close if, 124 die then, ;
 : finish-file
   cc-out-pos @ cc-filesz-offset cc-out-patch-4le
   cc-out-pos @ cc-memsz-offset cc-out-patch-4le
   send-file ;
 ```
 
-`send-file` writes the buffer to standard output, descriptor 1.
-If the write returns anything other than the full count, we stop
-with status 122. The full compiler can [retry a short write](load.md#where-does-compilation-end).
+Where should the bytes go? `output-name` gives us the address of
+a filename. `s, /out` copies the four characters into the dictionary.
+`0 c,` adds a zero byte so the kernel knows where the name ends.
+
+`open` takes the name, flags and mode. We use the same numbers
+as the full compiler. The flags 577 request writing (1), creating
+(64) and truncating (512). The mode 493 is octal `755`. Our kernel
+checks just the create bit and gives us a fresh file.
+
+On success `open` leaves a **file descriptor**, a number that
+identifies the open file. `dup` lets `write` take one copy while we
+keep the other for `close`. Check the three ways we can stop.
+An open failure gives status 121, a write of anything other than
+the full count gives 122 and a close failure gives 124. The full
+compiler can [retry a short write](load.md#where-does-compilation-end).
 
 Add this last line to run the words we've defined.
 
@@ -227,9 +235,8 @@ second at 72. The first `b8` is at 84, so 42 sits at offset 85.
 
 ## Pick up where you left off
 
-Back in `forth-bootstrap/` with the seed built? In Bash run
-`source ../tools/lesson.sh`. Add `runner=(qemu-i386)` if you
-use QEMU. Open the step below and use that chapter's input.
+Back in `forth-bootstrap/`? In Bash run `source ../tools/lesson.sh`.
+Open the step below and use that chapter's input.
 A named build gets all earlier definitions in one go.
 For your own version use `build` with no name, and check
 that `"$mine"` points to the file you saved.

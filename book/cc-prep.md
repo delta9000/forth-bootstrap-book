@@ -27,13 +27,12 @@ the names or the extra newlines leave a trace in the executable?
 ```sh
 (
   set -eu
-  "${runner[@]}" ./seed-forth forth/010-lib.fth tests/cc/job.fth \
-    "$work/expanded" "$work/test.c"
+  python3 boot/lesson.py cc "$work/test.c" -o "$work/expanded"
   cmp "$work/answer" "$work/expanded"
 )
 ```
 
-Expect `cmp` to say nothing. All 226 bytes match.
+Expect `226` and a silent `cmp`. All 226 bytes match.
 
 ## Scan the replacement
 
@@ -62,21 +61,26 @@ that text and scan it for more names.
 
 A **header** is a file of C text we can bring into another file
 with `#include`. Move the second line into `values.h`. Leave
-the first definition where it is. Our shell is in
-`forth-bootstrap/`. Will the preprocessor find a header
-beside `test.c` in a different directory?
+the first definition where it is. The guest sees only the files
+we give it, so use `--include` to put the header beside
+`/src/input.c`. Will copying the header there be enough?
 
 ```sh
-printf '%s\n' '#define VALUE 42' > "$work/values.h"
-printf '%s\n' '#define ANSWER VALUE' '#include "values.h"' \
-  'int main(void) { return ANSWER; }' > "$work/test.c"
+(
+  set -eu
+  printf '%s\n' '#define VALUE 42' > "$work/values.h"
+  printf '%s\n' '#define ANSWER VALUE' '#include "values.h"' \
+    'int main(void) { return ANSWER; }' > "$work/test.c"
+  python3 boot/lesson.py cc "$work/test.c" --include "$work/values.h" \
+    -o "$work/expanded"
+  cmp "$work/answer" "$work/expanded"
+)
 ```
 
-Run the [compile and comparison block](#put-the-sources-together)
-again. Leave the new `test.c` in place. Another silent match
-means we got the same 226 bytes from two files.
-`cc-prep-source-name` saved the path to `test.c`. For a name in
-double quotes, the preprocessor looks beside that file first.
+Another `226` and a silent match. `cc-prep-source-name` saved
+the path to `/src/input.c`. For a name in double quotes the
+preprocessor looks beside that file first, so it finds
+`/src/values.h`.
 
 ## Hand the job back to the bootstrap
 
@@ -87,9 +91,9 @@ Both reach the same declaration parser. What changes around it?
 
 | What our last job does | What the full job adds |
 |---|---|
-| `read-source` reads standard input straight into `cc-src-buf`. | `cc-load-files` reads named files. `cc-preprocess` handles macros and follows `#include` before filling `cc-src-buf`. |
+| `read-source` reads `/input` straight into `cc-src-buf`. | `cc-load-files` reads named files. `cc-preprocess` handles macros and follows `#include` before filling `cc-src-buf`. |
 | `definitions` asks the declaration parser for one definition at a time. | `cc-native-program` puts that loop together with the entry routine, runtime and final patches. |
-| `send-file` requires one complete write to standard output. | `tool-write-output` opens a named file, handles short writes and closes it. |
+| `send-file` requires one complete write to `/out`. | `tool-write-output` retries short writes until the file is complete. |
 
 The full job loads none of our teaching definitions. We'll use
 the bootstrap's own files from here on. You can close the shell

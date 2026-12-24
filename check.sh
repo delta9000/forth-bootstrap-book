@@ -2,12 +2,12 @@
 # Check the book against its pin, or a proposed FORTH_BOOTSTRAP checkout.
 set -euo pipefail
 cd "$(dirname "$0")"
-if [[ $# -gt 1 || ( $# -eq 1 && $1 != --static ) ]]; then
-    echo "usage: $0 [--static]" >&2
+if [[ $# -gt 1 || ( $# -eq 1 && $1 != --static && $1 != --hex0 ) ]]; then
+    echo "usage: $0 [--static | --hex0]" >&2
     exit 2
 fi
 src=${FORTH_BOOTSTRAP:-forth-bootstrap}
-if [[ ! -x "$src/seed/build.sh" ]]; then
+if [[ ! -f "$src/boot/lesson.py" ]]; then
     echo "check: initialize the forth-bootstrap submodule or set FORTH_BOOTSTRAP" >&2
     exit 1
 fi
@@ -31,12 +31,16 @@ else
     tools/tangle.sh verify --strict
 fi
 python3 tools/check-links.py
-if [[ $# -eq 0 ]]; then
+if [[ ${1:-} == --hex0 ]]; then
     (
         cd "$src"
         ./seed/build.sh
         sha256sum -c tests/pins/seed.sha256
         python3 tests/seed/asm-check.py
+    )
+elif [[ $# -eq 0 ]]; then
+    (
+        cd "$src"
         python3 tests/forth/asm-check.py
         python3 tests/cc/asm-check.py
     )

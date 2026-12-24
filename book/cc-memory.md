@@ -171,7 +171,7 @@ After `83 d2 00` carries into `edx`, compare the one-byte read
 ## Use one byte for the price
 
 Change only `int price;` to `char price;`. Where is the second
-price now? Will the shift survive? What will the shell see?
+price now? Will the shift survive? What status will we see?
 If you're starting here, repeat the [Bash setup](cc-first.md#set-up-the-file)
 and save the [opening program](#where-is-the-second-price) with
 that change in `"$work/test.c"`.

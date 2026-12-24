@@ -137,10 +137,12 @@ class BuildComparison(unittest.TestCase):
         self.assertEqual(int.from_bytes(image[68:72], "little"), size)  # p_filesz
         pin = (edition.SOURCE / "tests/pins/seed.sha256").read_text().split()
         self.assertEqual(pin, [hashlib.sha256(image).hexdigest(), "seed-forth"])
-        for name in ("book.toml", "README.md", "book/start.md", "book/seed.md"):
-            self.assertIn(f"{size:,}-byte" if name != "book/seed.md" else f"{size:,} bytes",
-                          (edition.ROOT / name).read_text(), name)
-        self.assertIn(f"`{size} bytes`", (edition.BOOK / "start.md").read_text())
+        chapter = (edition.BOOK / "hex0.md").read_text()
+        self.assertIn(f"{size:,}-byte", chapter)
+        self.assertIn(f"`{size} bytes`", chapter)
+        for page in edition.published_files():
+            if page.name not in ("hex0.md", "LICENSE.md"):
+                self.assertNotIn("hex0", page.read_text().lower(), page)
 
     def test_twice_calls_the_dup_in_this_seed(self):
         image = self.seed_image()
@@ -148,16 +150,16 @@ class BuildComparison(unittest.TestCase):
         entry = bytes(4) + b"\x00\x03dup"  # full link, tag, count, name
         address = base + image.index(entry) + 4  # address of the tag
         xt = address + 2 + len("dup")
-        reader = (edition.BOOK / "reader.md").read_text()
+        reader = (edition.BOOK / "hex0.md").read_text()
         self.assertIn(f"0x{address:08X} + 2 + 3 = 0x{xt:08X}", reader)
         store = image.index(b"\x01!") - 1
         tag = image[store]
         self.assertEqual(base + store - (tag >> 1), address)
         self.assertIn(f"0x{base + store:08X} minus {tag >> 1}", reader)
 
-        chapter = (edition.BOOK / "compiler-loop.md").read_text()
+        chapter = (edition.BOOK / "hex0.md").read_text()
         target = int(re.search(r"^code address of dup +(0x\w+)", chapter, re.M)[1], 16)
-        code = bytes.fromhex(re.search(r"^first seven bytes +(.+)$", chapter, re.M)[1])
+        code = bytes.fromhex(re.search(r"^first seven bytes +([A-F0-9 ]+)$", chapter, re.M)[1])
         self.assertEqual(code[:3], b"\x6a\x00\xe8")
         after = 0x0805A000 + 6 + len("twice") + 7
         self.assertEqual(xt, target)
@@ -172,9 +174,9 @@ class BuildComparison(unittest.TestCase):
         self.assertIn(f"{tag} = 2 × {tag >> 1} + {tag & 1}", chapter)
 
     def test_original_find_byte_before_the_library_redirect(self):
-        image = self.seed_image()
-        marker = b"\x04find"  # counted name
-        first = image[image.index(marker) + len(marker)]
+        source = (edition.SOURCE / "boot/reader.fth").read_text()
+        find = source.split("code: find\n", 1)[1]
+        first = int(re.match(r"(\d+) c,", find)[1])
         arena = (edition.BOOK / "arena.md").read_text()
         self.assertIn(f"status becomes {first} (hex `{first:02X}`)", arena)
 
@@ -220,6 +222,22 @@ class BuildComparison(unittest.TestCase):
         for code, after, word in [(dup, addresses[3], b"dup"), (add, addresses[4], b"+")]:
             self.assertEqual(code[:3], b"\x6a\x00\xe8")
             self.assertEqual(after + int.from_bytes(code[3:], "little", signed=True), targets[word])
+
+        # The chapters before the boot listing work out this call by hand.
+        reader = (edition.BOOK / "reader.md").read_text()
+        compiler = (edition.BOOK / "compiler-loop.md").read_text()
+        tag = targets[b"dup"] - 5
+        swap = targets[b"swap"] - 6
+        self.assertIn(f"0x{tag:04X} + 2 + 3 = 0x{targets[b'dup']:04X}", reader)
+        self.assertEqual(swap - (sector[swap - base] >> 1), tag)
+        self.assertIn(f"0x{swap:04X} minus {swap - tag}", reader)
+        immediate = sector[targets[b";"] - 3 - base]
+        self.assertEqual(immediate & 1, 1)
+        self.assertIn(f"{immediate} = 2 × {immediate >> 1} + 1", compiler)
+        shown = re.search(r"^first seven bytes +([A-F0-9 ]+)$", compiler, re.M)[1]
+        self.assertEqual(bytes.fromhex(shown), dup)
+        offset = targets[b"dup"] - addresses[3]
+        self.assertIn(f"{offset} = 0x{offset & 0xffffffff:08X}", compiler)
 
     def test_register_example_uses_the_pinned_forth_words(self):
         chapter = (edition.BOOK / "boot.md").read_text()
@@ -290,10 +308,12 @@ class BuildComparison(unittest.TestCase):
 
 class ExecutedExamples(unittest.TestCase):
     def test_expectations_are_explicit(self):
-        for tag in ("c example=compiler", "c example=compiler status=256",
+        for tag in ("forth example=sector status=42", "forth example=primitives stack=-1",
+                    "c example=sector stack=2", "forth example=sector stack=42 status=0",
+                    "c example=compiler", "c example=compiler status=256",
                     "forth example=seed error=2 line=1", "sh example=seed status=0",
                     "forth example=seed status=0 hex=0", "forth example=seed status=0 hex=gg",
-                    "c example=compiler error=131", "forth example=library status=0 typo=1",
+                    "c example=compiler status=1 output=hello", "c example=compiler error=131", "forth example=library status=0 typo=1",
                     "forth example=functions status=42", "c example=functions status=42 output=hi"):
             with self.assertRaises(ValueError, msg=tag):
                 list(tryit.examples([("sample", tag.split(), "source\n")]))
@@ -360,8 +380,8 @@ class ExecutedExamples(unittest.TestCase):
         ])
 
     def test_call_bytes_in_the_trace_match_the_example(self):
-        chapter = (edition.BOOK / "compiler-loop.md").read_text()
-        shown = re.search(r"^first seven bytes +(.+)$", chapter, re.M)[1]
+        chapter = (edition.BOOK / "hex0.md").read_text()
+        shown = re.search(r"^first seven bytes +([A-F0-9 ]+)$", chapter, re.M)[1]
         expected = re.search(r"example=seed status=0 hex=(\w+)", chapter)[1]
         self.assertEqual(bytes.fromhex(shown), bytes.fromhex(expected))
 
@@ -380,7 +400,7 @@ class ExecutedExamples(unittest.TestCase):
 
     def test_refusal_must_leave_no_output(self):
         def writes_output(argv, **kwargs):
-            Path(argv[-2]).touch()
+            Path(argv[argv.index("-o") + 1]).touch()
         with patch.object(tryit, "run", side_effect=writes_output), self.assertRaisesRegex(
                 ValueError, "left an output"):
             tryit.check_example("refusal", "compiler", "bad\n", {"error": "131", "line": "1"}, [])

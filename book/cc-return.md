@@ -13,7 +13,7 @@ build literal < "$work/answer.c"
 
 Expect `98` and `exit 42`. We check the shape of `main`, but
 only the number contributes bytes to the load. The program
-still goes straight to Linux without a function call.
+still asks the kernel to exit without calling a function.
 
 Here's the pattern we accept, with one blank for the number.
 
