@@ -5,10 +5,10 @@ into `build digits`, then `17`. Both digits change. How many
 bytes of the instruction will change?
 
 ```sh
-printf 42 | build digits
-od -An -tx1 -j85 -N4 "$work/out"
-printf 17 | build digits
-od -An -tx1 -j85 -N4 "$work/out"
+printf 42 | build digits &&
+  od -An -tx1 -j85 -N4 "$work/out"
+printf 17 | build digits &&
+  od -An -tx1 -j85 -N4 "$work/out"
 ```
 
 Expect two 98-byte programs. The first exits with 42 and the

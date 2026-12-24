@@ -32,8 +32,8 @@ this program. If you've typed that job yourself, use
 `build < "$work/test.c"` for both builds.
 
 ```sh
-build functions < "$work/test.c"
-od -An -tx1 -j328 -N10 "$work/out"
+build functions < "$work/test.c" &&
+  od -An -tx1 -j328 -N10 "$work/out"
 ```
 
 Expect 442 bytes and `exit 42`. After the load of 1, look for
@@ -187,9 +187,9 @@ A `char` can start at any byte. Draw the two packs again.
 </details>
 
 ```sh
-build functions < "$work/test.c"
-od -An -tx1 -j334 -N7 "$work/out"
-od -An -tx1 -j393 -N5 "$work/out"
+build functions < "$work/test.c" &&
+  od -An -tx1 -j334 -N7 "$work/out" &&
+  od -An -tx1 -j393 -N5 "$work/out"
 ```
 
 Expect `exit 42` again. Both prices fit in one byte. The two

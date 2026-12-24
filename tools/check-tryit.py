@@ -154,7 +154,7 @@ def required_cases(cases):
             ("seed", ["hex0"] * 10),
             ("sector", ["start"] + ["seed"] * 4 + ["reader"] + ["compiler-loop"] * 2),
             ("primitives", ["seed", "reader"]),
-            ("library", ["reader"] + ["compiler-loop"] * 2 + ["library"] * 4 + ["control"] * 5 + ["arena"] * 3),
+            ("library", ["reader"] + ["compiler-loop"] * 2 + ["library"] * 4 + ["control"] * 6 + ["arena"] * 4),
             ("functions", ["cc-functions"] * 2),
             ("compiler", ["load", "cc-prep", "cc-expressions", "cc-program", "cc-program", "cc-locals",
                           "cc-branch", "cc-loop", "cc-functions", "cc-memory", "tinycc"]),

@@ -27,7 +27,9 @@ We'll learn Forth and the processor's instructions as we go.
 Forth calls its operations **words**. The word `+` takes two
 numbers from the top of a **stack** and puts back their sum.
 We write the top on the right. The numbers come first, so
-both are waiting when we reach `+`.
+both are waiting when we reach `+`. Leave spaces between
+the parts. Forth reads `21 +` as a number and a word, but
+`21+` as one name it doesn't know.
 
 <div class="stack-trace">
 
@@ -88,7 +90,8 @@ Forth has no print word yet.
    `boot/sector.s`. It puts the sector and your text on a disk image.
 2. Inside QEMU the PC's firmware, the BIOS, loads the sector.
    The sector reads the text and runs the Forth.
-3. At the end of input the processor halts. The script reads the
+3. At the end of input QEMU pauses just before the processor
+   executes `hlt`, the halt instruction. The script reads the
    stack through QEMU's debugger and prints it.
 
 Try the extra `7` without making a file. The dash tells the script

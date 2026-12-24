@@ -150,9 +150,11 @@ saves the old top. Then `B8 09 00 00 00` loads 9 into `eax` and
 Back in the original two lines, the loop must keep 21 safe
 while it finds `twice`. Where does the number wait?
 
-In `boot/sector.s`, `next` saves the top cell before the scanner
-borrows the registers. On a match `run` has the code address
-in `ebx`. It restores the saved cell before calling the word.
+In `boot/sector.s`, `next` calls `dpush`, the very code for
+[`dup`](seed.md#where-the-copy-goes). That saves 21 in memory
+before the scanner borrows the registers. We're interpreting,
+so once the search finds `twice`, `run` restores 21 and calls
+the address in `ebx`.
 
 | Step | Top of the data stack |
 |---|---|
@@ -171,7 +173,7 @@ Switch to `run`. Now the library uses `token` to read each
 word at the top level. Our code can call `token` too. In both
 files below, `1` puts the file number for standard output on
 the stack. Then `token` reads `hello` and adds `TIB 5`.
-The first system call
+The first `syscall6` in our code
 [writes five bytes](reader.md#crossing-into-the-kernel) from `TIB`.
 The second uses the byte count as the exit status.
 

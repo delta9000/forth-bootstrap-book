@@ -18,9 +18,9 @@ Use the [Bash setup](cc-first.md#set-up-the-file) and save the
 C above in `"$work/test.c"`.
 
 ```sh
-build functions < "$work/test.c"
-od -An -tx1 -j204 -N3 "$work/out"
-od -An -tx1 -j214 -N3 "$work/out"
+build functions < "$work/test.c" &&
+  od -An -tx1 -j204 -N3 "$work/out" &&
+  od -An -tx1 -j214 -N3 "$work/out"
 ```
 
 Expect 301 bytes and `exit 42`. Both lines read `8d 45 10`.
@@ -56,7 +56,7 @@ compile-file
 
 Use `build < "$work/test.c"` to test your own version.
 
-What happened to [our statement parser](cc-locals.md#read-a-whole-block)?
+What happened to [our statement parser](cc-loop.md)?
 The same `compile-file` still calls `program`. The two lines
 with `is` change where we go from there.
 
@@ -217,8 +217,8 @@ Save the new C in `"$work/test.c"`. Predict how many bytes
 the caller must give back this time.
 
 ```sh
-build functions < "$work/test.c"
-od -An -tx1 -j343 -N6 "$work/out"
+build functions < "$work/test.c" &&
+  od -An -tx1 -j343 -N6 "$work/out"
 ```
 
 Expect 365 bytes and `exit 42`. In `81 c4 10 00 00 00`,
@@ -328,5 +328,7 @@ last two arguments by mistake would give 61 − 5 − 5 − 7 = 44.
 </details>
 
 In `gap` we went from `a` to `b` by adding eight bytes, the size
-of one argument slot. If we put two [packs of pencils](cc-memory.md)
-side by side in memory, how far is it from one pack to the next?
+of one argument slot. TinyCC will also have to step through
+an array of pointers to argument strings. Should it add eight
+there too? Let's find out what sets the step size by putting
+two [packs of pencils](cc-memory.md) side by side.

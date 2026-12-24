@@ -64,6 +64,18 @@ Why is there no row for `then,`? Compiling `105` has already
 advanced `here` to B+66. The word `then,` stores B+66 at
 B+40 without advancing `here`. Both paths now lead to the return.
 
+You can read the first target out of the compiled word. Try
+this in `choose.fth`.
+
+```forth example=library status=48
+: choose if, 72 else, 105 then, ;
+' choose 7 + @ ' choose - die
+```
+
+Tick gives us B. Fetch the address at B+7 and subtract B.
+The status should be 48. Replace `7` with `40` to check
+the other cell. Expect 66.
+
 </details>
 
 ## Taking one path
@@ -942,7 +954,13 @@ as `/job.fth`. Each `--include` file keeps its last path component.
   printf 'include byte.fth\nemit\n' > "$work/job.fth"
   for body in '72' '72 \ comment'; do
     printf '%s' "$body" > "$work/byte.fth"
-    python3 boot/lesson.py run "$work/job.fth" --include "$work/byte.fth" | od -An -tx1
+    python3 boot/lesson.py run "$work/job.fth" --include "$work/byte.fth" \
+      > "$work/out" || {
+        status=$?
+        cat "$work/out"
+        exit "$status"
+      }
+    od -An -tx1 "$work/out"
   done
 )
 ```

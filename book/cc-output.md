@@ -10,8 +10,8 @@ the first six bytes of instructions.
 
 ```sh
 printf '%s\n' 'int main(void) { return 42; }' > "$work/answer.c"
-build pair < "$work/answer.c"
-od -An -tx1 -j84 -N6 "$work/out"
+build pair < "$work/answer.c" &&
+  od -An -tx1 -j84 -N6 "$work/out"
 ```
 
 Expect **99 bytes**, status 42 and `b8 2a 00 00 00 99`.
@@ -28,6 +28,10 @@ In `edx:eax`, `edx` holds the high 32 bits and `eax` the low 32.
 That extra instruction, `cdq`, copies the sign bit of `eax`
 into every bit of `edx`. This is **sign extension**. For 42
 the sign bit is zero, so the pair holds `00000000:0000002a`.
+
+The next two definitions come from `cc/090-cc-emit.fth`.
+Read them here. We'll include that file when we
+[resume typing](#replace-the-action-of-expression).
 
 ```forth excerpt=cc/090-cc-emit.fth lines=245-247
 : cc-emit-mov-edx:eax-imm32
@@ -84,8 +88,8 @@ loads each half separately, at five bytes apiece.
 <summary>Check the ten bytes for 2³¹</summary>
 
 ```sh
-printf '%s\n' 'int main(void) { return 2147483648; }' | build pair
-od -An -tx1 -j84 -N10 "$work/out"
+printf '%s\n' 'int main(void) { return 2147483648; }' | build pair &&
+  od -An -tx1 -j84 -N10 "$work/out"
 ```
 
 Look for `b8 00 00 00 80` to load the low half into `eax`

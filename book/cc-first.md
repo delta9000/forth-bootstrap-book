@@ -103,7 +103,9 @@ run line from this chapter. The script copies the marked
 blocks in reading order.
 It never runs Forth or supplies missing code.
 
-`build` clears the previous output before extracting any code.
+Once `build` starts it clears the previous output. If Bash can't
+open the input file, `build` never starts. Check for a fresh
+size and exit status before inspecting any bytes.
 The parentheses keep `set -eu` inside the function.
 `boot/lesson.py build` runs the job in QEMU. It copies a pipe
 or file unchanged and takes an empty input if you're at a terminal.
@@ -114,8 +116,10 @@ That's why `build emit` won't wait for you to type.
 ## Work backward from exit
 
 In [the system call exercise](reader.md#crossing-into-the-kernel)
-we gave `syscall6` the status 42 and the call number 1. We can do
-the same job in nine bytes if someone leaves 42 in `eax` for us.
+we gave `syscall6` the status 42 and the call number 1. It puts
+the first argument in `ebx` and the call number in `eax`.
+Suppose the calculation left 42 in `eax`. We can ask the kernel
+to exit in nine bytes.
 
 | Bytes in hex | Instruction | Why here? |
 |---|---|---|
@@ -165,16 +169,20 @@ include cc/080-cc-elf.fth
   x{ cd 80 } ;
 ```
 
-In `42 load,`, `x{ b8 }` writes the opcode and leaves 42 on
-the Forth stack for `cc-emit-4le`. What would go
+While we define `load,`, `x{ b8 }` compiles the equivalent of
+`184 cc-emit-byte`. Only when we run `42 load,` does the opcode
+`b8` go into the output. That leaves 42 on the Forth stack for
+`cc-emit-4le`. What would go
 wrong if we ran `exit-code,` before `load,`? The processor
 would reach the system call before it ever saw our 42.
 
 ## Fill two blanks
 
 The header writer left two zeros for the file size and the
-size in memory. We have no extra data, so both should be
-84 + 5 + 9 = **98**. Each size occupies four bytes.
+size in memory. The segment starts at file offset zero, so it
+includes the 84 header bytes even though execution skips them.
+We need no extra space in memory. Both sizes are **98** bytes
+(84 + 5 + 9). Each size occupies four bytes.
 `cc-out-patch-4le` takes a value and an offset and overwrites
 those four bytes without moving the end of the buffer.
 
@@ -202,11 +210,17 @@ as the full compiler. The flags 577 request writing (1), creating
 checks just the create bit and gives us a fresh file.
 
 On success `open` leaves a **file descriptor**, a number that
-identifies the open file. `dup` lets `write` take one copy while we
-keep the other for `close`. Check the three ways we can stop.
-An open failure gives status 121, a write of anything other than
-the full count gives 122 and a close failure gives 124. The full
-compiler can [retry a short write](load.md#where-does-compilation-end).
+identifies the open file. Follow that number through three checks.
+
+- `dup 0<` tests a copy of the result from `open`. A negative
+  result means failure (exit 121).
+- `dup` saves a copy of the descriptor for `close`. After `write`,
+  `<>` asks whether the count differs from the 98 we requested
+  (exit 122). Once `if,` takes the flag, the descriptor is on top.
+- `close` takes that last copy. A nonzero result would exit with 124.
+
+Here the kernel writes all 98 bytes and `close` returns zero.
+The full compiler can [retry a short write](load.md#where-does-compilation-end).
 
 Add this last line to run the words we've defined.
 

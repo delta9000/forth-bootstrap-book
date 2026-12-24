@@ -191,6 +191,20 @@ field** to the destination. Count bytes from the start of the body.
 | 39–56 | Push 105 |
 | 57–59 | Return |
 
+Try the [same measurement](control.md#building-both-paths)
+with the new `choose`. This time we want the four bytes at
+offset 12. `ptr@` fetches a cell and keeps its low four bytes.
+
+```forth example=library status=23
+include forth/020-cc-arena.fth
+: choose if, 72 else, 105 then, ;
+' choose 12 + ptr@ die
+```
+
+The status is 23. Why didn't we subtract the start of `choose`?
+The field already holds a distance. Change `12` to `35` and
+you should get 18.
+
 </details>
 
 **Your turn.** Restore the `include` line in `choose.fth`. Replace both
@@ -213,7 +227,8 @@ include forth/020-cc-arena.fth
 
 With zero, `swap drop` removes 21, leaving `7 35` for `+`. Expect
 status 42. With `$100000000`, `drop` removes 35, leaving `7 21` for
-status 28. Both sums check that the cell below the arguments survived.
+status 28. The extra 7 tests the cell below the arguments. Only
+its low byte shows up in the exit status.
 
 </details>
 
@@ -527,6 +542,12 @@ distance, subtract it from the header address. For zero, `ptr@`
 reads the full link four bytes before the tag. It uses `@` to
 fetch eight bytes and masks off the four extra bytes starting at
 the tag.
+
+Suppose you define `: lex ;` and then compile `: twice dup + ;`.
+Both `lex` and `dup` land in bucket 3022. Both have three letters.
+`fh-index` inserts older headers first, so the search sees `lex`
+before either `dup`. It compares the letters, skips `lex` and
+stops at the newer `dup`. That's the one marked immediate.
 
 </details>
 

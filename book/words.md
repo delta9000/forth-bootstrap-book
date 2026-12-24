@@ -8,7 +8,10 @@ Everything below them stays put. Each cell holds eight bytes.
 
 Use `python3 boot/lesson.py sector job.fth` from
 [`forth-bootstrap/`](start.md#try-the-first-file) to see the
-final stack. Here A stands for a valid address.
+final stack. For the memory examples in these first two
+sections, use [`state 400 +`](seed.md#keep-a-value-in-memory)
+where you see `A`. For example, `7 state 400 + ! state 400 + @`
+leaves 7.
 
 <div class="word-reference">
 
@@ -57,7 +60,9 @@ Wait until the kernel runs before calling it.
 ## With the library
 
 Use `python3 boot/lesson.py run job.fth` to boot through the
-kernel and run a job. Check its status with `echo $?`.
+kernel and run a job. Check its status with `echo $?`. This time
+we need `die` to see the result. The job `: twice dup + ; 7 twice`
+ends with status 0. Add `die` at the end and we get 14.
 [`syscall6`](reader.md#crossing-into-the-kernel) takes six
 arguments followed by the call number.
 
@@ -70,7 +75,10 @@ arguments followed by the call number.
 | `1-` | `n -- n-1` | `3 1-` leaves `2`. |
 | `1+` | `n -- n+1` | `3 1+` leaves `4`. |
 | `-` | `a b -- a-b` | `7 3 -` leaves `4`. |
-| `>` | `a b -- flag` | `7 3 >` gives a true flag. |
+| `0<` | `n -- flag` | `0 1 - 0<` is true. The subtraction set the sign bit. |
+| `<>` | `a b -- flag` | `98 98 <>` is false. The counts are equal. |
+| `>` | `a b -- flag` | `7 3 >` is true. Use signed values less than 2⁶³ apart. |
+| `ptr@` | `addr -- u` | Read eight bytes like `@` and keep the low four. |
 | `,` | `a --` | Store one cell at `here` and advance eight bytes. |
 | `cell[]` | `index base -- addr` | `2 1000 cell[]` leaves `1016`. |
 | `die` | `status --` | `7 die` exits with status 7. |

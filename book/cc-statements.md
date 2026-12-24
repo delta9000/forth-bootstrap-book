@@ -260,8 +260,8 @@ sets the new frame pointer at the low end of that gap.
 | `ebp` | 8 | Unused space |
 | `ebp - 8` | 8 | First eight-byte local slot, if needed |
 
-The compiler assigns slot 0 to the first local and slot −3 to
-the first parameter. Read the table from the bottom up in
+The compiler numbers local slots starting at 0. The first
+parameter gets slot −3. Read the table from the bottom up in
 eight-byte steps. The gap fills slot −1 and the two saved values
 share slot −2. That puts the first argument exactly in slot −3.
 
@@ -1321,6 +1321,15 @@ variable cc-switch-type           \ promoted controlling type
 ```
 
 </details>
+
+The comment above `cc-peek-after-is-colon?` in the next listing
+gets the token positions wrong. Trace both paths in the code.
+
+- In `x: return 42;` the test has already consumed `:`. The next
+  statement starts at `return`.
+- In `x = 42;` the test rewinds to just after `x`. The current
+  token is `x` and the pending flag is clear. The first word
+  in `cc-parse-expr-stmt` puts `x` back for the expression parser.
 
 <details>
 <summary>Labels, goto and statement selection · lines 617–812</summary>

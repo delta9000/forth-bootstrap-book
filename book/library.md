@@ -99,6 +99,10 @@ A dash means no cells from this trace.
 
 </div>
 
+If you follow `interpret` in the source, you'll see one earlier
+`execute`. It takes the address of the word you typed (`execute`
+itself). That leaves `xt` and `R` where the first row shows them.
+
 </details>
 
 The order of the two returns matters. The first takes the address

@@ -74,8 +74,9 @@ the left operand is a `long long`. C converts the right operand to
 
 ## Fit a type in one cell
 
-The compiler stores a type code in one Forth cell. `ty-make` takes
-the base type and the number of pointer levels, with the count on top.
+The compiler stores a type code in one Forth cell. We loaded
+`ty-make` with the `pair` step. It takes the base type and the
+number of pointer levels, with the count on top.
 
 ```forth excerpt=cc/060-cc-types.fth lines=53-54
 : ty-make

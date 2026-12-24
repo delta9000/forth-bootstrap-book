@@ -95,8 +95,9 @@ added to the dictionary. Addresses and bytes are hexadecimal.
 <summary>Find the destination of the second call</summary>
 
 Take the four bytes after `E8`. In little-endian order they give
-`FFFD7D6A`, a signed displacement of `−0x28296`. The processor counts
-from the next instruction. Subtract `0x28296` from `0x30019`.
+`FFFD7D6A`. Add that to the address of the next instruction.
+`0x30019 + 0xFFFD7D6A = 0x100007D83`. Keep the low 32 bits.
+That's the same as counting back `0x28296` bytes from `0x30019`.
 
 </details>
 
@@ -458,10 +459,17 @@ halves and the carry. At `7DFE`, look for the BIOS signature.
 7DFE  55 AA                    .word 0xaa55                 # BIOS signature bytes 55 AA.
 ```
 
-From the book checkout, run `tools/tangle.sh extract /tmp/first-forth`
-with a fresh destination. The listing gives you both `boot/sector.s`
-and `boot/sector.bin` there. The static check validates every address,
-the signature and the digest. The full check rebuilds the listing
+From the book checkout, extract the listings into a fresh directory.
+
+```sh
+dest=$(mktemp -d) &&
+  tools/tangle.sh extract "$dest" &&
+  printf '%s\n' "$dest"
+```
+
+Look for `boot/sector.s` and `boot/sector.bin` in the directory
+it prints. The static check validates every address, the
+signature and the digest. The full check rebuilds the listing
 with GNU binutils and compares every row.
 
 </details>
@@ -759,7 +767,8 @@ that do the work, from the library and `boot/x86.fth`.
 ```
 
 `mov,` emits the opcode `89`. The next byte must name both registers.
-The assembler gives EAX the value `C0` and EBX the value `C3`.
+The Forth words `: eax $C0 ;` and `: ebx $C3 ;` push codes
+that identify the registers. They never read the registers.
 Follow `modrm,` with the stack top on the right. All values in
 this table are hexadecimal.
 
@@ -770,6 +779,10 @@ this table are hexadecimal.
 | `swap` | `03 C0` | Give `cell[]` an index and a base. |
 | `cell[]` | `D8` | Adding eight times 3 to `C0` puts 3 in bits 3 through 5. |
 | `c,` | empty | Write the byte after `89`. |
+
+Read `D8` in binary as `11 011 000`. The `11` from `C0` says
+both operands are registers. The next three bits pick EBX as
+the source and the last three pick EAX as the destination.
 
 The assembler in `boot/assemble.fth` gives `c,` its own output
 cursor. The bytes `89 D8` go into the kernel. The dictionary
@@ -794,6 +807,11 @@ kernel at `0x7E00`.
 </details>
 
 How can the kernel call back into the Forth that built it?
+After using the BIOS, the kernel switches back to 32-bit
+protected mode and installs the handler for `int 0x80`. Now
+our words can run and make system calls. Where does the kernel
+jump?
+
 Before assembly, `boot/resume.fth` saved the address of `enter` at
 `0x9700`. The kernel gives file number 4 the name `/seed-forth`.
 When asked to run that file, the kernel uses the saved address like
@@ -821,9 +839,10 @@ those jumps replaced.
 <summary>What if two jumps changed the same address?</summary>
 
 The job's version of `native!` calls `remember` to log the address and
-eight original bytes before the five-byte jump goes in. The log
-holds 255 entries. Restoring them in reverse order undoes the
-second jump first and the original change last. `unpatch` itself
+the eight bytes there before writing a five-byte jump. The log
+holds 255 entries. Patch the same address twice and the second
+entry saves the first jump. Replay the log backwards to restore
+that jump, then the original code. `unpatch` itself
 must still work with the jumps in place. It uses the sector's
 `+` to step backward, since even `1-` might point to cleared code.
 
@@ -855,6 +874,12 @@ second entry.
 Find `variable runs` below. It allocates one cell before the
 kernel starts. Then find `runs @ 1+ runs !` inside `resume`.
 This line executes each time the kernel calls Forth.
+
+At the end of the file, notice two addresses only four bytes
+apart. Each `!` writes eight bytes. The store at `$9704` covers
+the high half of the cell at `$9700`. The kernel reads two
+four-byte pointers here, one to `enter` and one just past
+the resident dictionary.
 
 ```forth file=boot/resume.fth
 \ The compiler redirects some library words to faster code in its job

@@ -60,9 +60,9 @@ keyword ID.
 
 `main` is an identifier, a name the programmer can choose. We
 want exactly the four bytes saved by `s, main`. Checking the
-length first rules out `mainly`. The constant `lparen` supplies
-the character code for `(`, a token the library would otherwise
-read as the start of a Forth comment.
+length first rules out `mainly`. The constant `lparen` supplies the code
+for `(`. A bare `(` starts a Forth comment. We could also write
+`[char] (` here because `[char]` reads the next token itself.
 
 ## Give the blank a name
 

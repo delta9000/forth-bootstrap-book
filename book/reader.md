@@ -102,10 +102,11 @@ call it by name. The second source file in the boot stream,
 Here `key` reads through `INPUT`, the cell at `state 32 +`.
 At first it holds the address of the next byte in memory.
 `token` calls `key` for each byte, consumes the ending separator
-and copies the token into a reusable **buffer** at `state 48 +`.
-We'll call the buffer `TIB`. For this word only a lone `\` starts a
-comment. Write a space after `\` and a newline at the end so
-both readers agree.
+and copies the token into a reusable **buffer**. In stack diagrams,
+`TIB` stands for the address that `state 48 +` puts on the stack.
+
+For `token` only a lone `\` starts a comment. Write a space
+after `\` and a newline at the end so both readers agree.
 
 The word `find` follows the same links we just traced. On a
 match it saves the tag address at `state 24 +` (`LAST_FOUND`)
@@ -187,7 +188,8 @@ Check the status immediately with `echo $?`.
 
 Expect `DUP?` and a newline, then status **2**. The library
 appends the question mark and newline to the name in `TIB`.
-It makes two system calls before we ever reach `+`.
+The error handler makes two more system calls. The job ends
+before `+` can run.
 
 | Request | Stack, call number on top | What the kernel does |
 |---|---|---|

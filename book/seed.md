@@ -81,8 +81,8 @@ bytes. `eax` holds the low four and `edx` the high four.
 We write the pair as `edx:eax`, high half first.
 
 The next cell down lives in memory. The register `esi` holds its
-**address**, the number of its first byte. Brackets mean “look in
-memory here.” The low half sits at `[esi]`, the high half at
+**address**, the number of its first byte. In assembly, brackets
+enclose the address. The low half sits at `[esi]`, the high half at
 `[esi+4]`. The bytes run from least to most significant, an order
 called **little-endian**.
 
@@ -103,9 +103,9 @@ The smallest number with a nonzero high half is 2³², or
 `4294967295`. The low half fills with zeros and a 1 carries
 into the high half, giving `1:0`.
 
-Try this on the sector. Before running it, predict what the
-stack would show if `dup` saved `0:0` in memory and kept `1:0`
-on top.
+On paper, change just the `dup` step below. Suppose it saves
+`0:0` in memory and keeps `1:0` on top. What would the last
+`+` leave? Now run the unmodified program on the sector.
 
 ```forth example=sector stack=8589934592
 4294967295 1 + dup +
@@ -254,9 +254,10 @@ and returns. Let `R` be the address where our
 caller resumes. Each inner call saves a temporary address inside
 our word, `T` after the call to `>r` and `U` after the call to `r>`.
 
-Each word needs its own return address on top of the return stack
-when it runs `ret 4`. So `>r` sets `T` aside in registers, pushes
-21 and puts `T` back. Its `ret 4` takes `T`, leaving 21 on top.
+To resume at `T`, the word `>r` needs `T` on top of the return
+stack when it runs `ret 4`. It sets `T` aside in registers,
+pushes 21 and puts `T` back. Its `ret 4` takes `T`, leaving
+21 on top.
 
 Read each stack with the top on the right. Bold marks the saved
 value. A dash means no cells from this trace. Stop when the call
@@ -291,7 +292,7 @@ one of the new words to check our earlier result with 2³².
 
 The word `/` divides the second value by the top one as
 unsigned numbers and drops the remainder.
-How many copies of 2³² will we have just before the division?
+Which two values will be on the stack just before the division?
 
 ```forth example=primitives stack=3
 4294967295 1 + dup + 4294967296 + 4294967296 /
@@ -304,8 +305,8 @@ source files ahead of yours on the disk.
 python3 boot/lesson.py primitives copies.fth
 ```
 
-Expect `stack 3`. We made two copies with `dup`, added a third
-and divided by the size of one copy.
+Just before `/` we have `12884901888 4294967296`. The first
+number is three times 2³². The second is 2³². Expect `stack 3`.
 
 We found the first instruction of `dup` at `0x7D4D` by reading
 the listing. The sector has to [find it by name](reader.md).

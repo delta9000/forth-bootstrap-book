@@ -1,7 +1,7 @@
 # Where the two builds agree
 
-The startup code has a `main`. So does TinyCC. Let's try the
-same arrangement in a program we can trace by hand.
+The C startup code we supply has a `main`. So does TinyCC.
+Let's try the same arrangement in a program we can trace by hand.
 
 Our one-line program takes **226 bytes**. The first TinyCC takes
 **975,624 bytes**. In both files the call to `main` starts at
@@ -71,7 +71,7 @@ then fills in the distance when it reaches the renamed function.
 <summary>Build the wrapper and inspect the call</summary>
 
 Save the C file as `wrapper.c` in `forth-bootstrap/`. Use the
-[same compiler job](load.md#try-it) as before.
+[same compiler job](load.md#rebuild-the-reference) as before.
 
 ```sh
 (
@@ -95,8 +95,8 @@ exit 43
 
 ## Change the input, keep the compiler
 
-Read the last row. Start at `0x95` and add the distance in the
-four bytes after `e8`. Where does TinyCC's call land?
+In the last row, read the four bytes after `e8`, low byte first.
+Add that distance to `0x95`. Where does TinyCC's call land?
 
 | Executable | File size | Call at `0x90` |
 |---|---:|---|
@@ -123,10 +123,11 @@ writes the entry routine **first**. The compiler records the address
 of `main` when it finds the definition. After it reads the whole
 file it fills in the four bytes after `e8`.
 
-Which `main` did we just find? In `tinycc/direct-input.c`,
-`mes-libc.c` comes before TinyCC's `tcc.c`. It supplies the parts of
-GNU Mes 0.28's C library TinyCC needs. It begins by including our
-startup code, `tinycc/mes-libc-native.c`. Just as we declared
+Which `main` did we just find? The compiler reads one file,
+`tinycc/direct-input.c`. It includes `mes-libc.c`, then TinyCC's
+`tcc.c`. The first brings in the parts of GNU Mes 0.28's C library
+that TinyCC needs. It starts with our own startup code in
+`tinycc/mes-libc-native.c`. Just as we declared
 `app` before calling it, this file declares `int __native_main ();`
 before the wrapper. Here are its final seven lines.
 
@@ -140,15 +141,24 @@ main (int argc, char **argv)
 #define main __native_main
 ```
 
-The call at `0x90` reaches the wrapper's `main`. The preprocessor
-renames TinyCC's own `main` in `tcc.c` to `__native_main`, just as
-it renamed ours to `app`. The wrapper sets up input and output,
-passes the command line to TinyCC and gives its result to `exit`.
+The call at `0x90` reaches the wrapper's `main`. The `#define`
+comes *after* that definition. As with
+[`values.h`](cc-prep.md#move-one-definition-to-a-header),
+the preprocessor remembers the macro when it returns from the
+include. By the time it reads `tcc.c`, `main` means `__native_main`.
+The wrapper sets up input and output and passes the command line
+to TinyCC.
+
+Our small wrapper returned 43 to the entry routine at `0x95`.
+This one calls `exit` with TinyCC's result. We can still find
+the exit instructions at `0x95`, but we never reach them on
+that path.
 
 <details>
 <summary>Compare the two Forth jobs</summary>
 
-[The small job](load.md) names `/out` and `/src/input.c` in Forth.
+[The small job](load.md#where-does-compilation-end) names `/out`
+and `/src/input.c` in Forth.
 This job gets its output and input paths from arguments 3 and 4.
 Arguments 5 and 6 tell the preprocessor where to find the Mes headers.
 
@@ -314,15 +324,24 @@ tools we build twice. What do we gain on the first pass?
 <summary>Account for the two extra jobs</summary>
 
 We need `simple-patch` to change the source of `ungz` and `untar`.
-But the source of `simple-patch` is inside an archive. The two
-early copies unpack it. Jobs 9 and 10 make job 11 possible.
-Job 11 gives us the tool we need for jobs 12 and 13.
+But its own source is inside the live-bootstrap archive. After
+job 10, `sha256sum` checks all three archives. The early tools
+can unpack enough of live-bootstrap for job 11. Why unpack
+the same archive again after job 13?
+
+The early `untar` reads only the 100-byte name field. The path to
+`simple-patch.c` fits in 97 bytes. The path to TinyCC's patch
+`remove-fileopen.before` needs 110. Two versions of TinyCC
+have a file with that name. The patched `untar` joins the prefix
+and the name, so the two files land in different directories.
 
 </details>
 
-The tools check, unpack and prepare three source archives. On
-**job 15**, Forth compiles TinyCC (`tcc-0.9.26-1147-gee75a10c`)
-with the Mes library. The result is the 975,624-byte `tcc-mes`.
+After job 14, `kaem` runs the tools to unpack and patch TinyCC,
+prepare the Mes headers and copy `tinycc/direct-input.c` to
+`/direct-input.c`. On **job 15**, Forth compiles TinyCC
+(`tcc-0.9.26-1147-gee75a10c`) with the Mes library. The result
+is the 975,624-byte `tcc-mes`.
 
 Forth has built a working TinyCC. If we let TinyCC rebuild
 itself, how long will the choice of the first compiler leave
@@ -442,11 +461,14 @@ on paper, [draw the path from memory](#rebuild-the-path-from-memory).
 
 ## Reproduce the boot
 
-Start in the pinned `forth-bootstrap/` checkout on x86-64 Linux
-with Python 3.11 or later, Bash, Git, GNU binutils, coreutils, `curl` and QEMU
-system emulation. Allow 4 GiB for the guest. **Save any previous
-results you want to keep.** The build removes and recreates
-`build-out/boot/tinycc/`, including its logs and exports.
+Start in the pinned `forth-bootstrap/` checkout on x86-64 Linux.
+Use Python 3.11 or later, Bash, Git, `curl` and
+`qemu-system-x86_64` with SeaBIOS. The checks use GNU binutils,
+coreutils, `awk`, `sed`, `grep` and `diff`. Allow 4 GiB for the
+guest.
+
+**Save any previous results you want to keep.** The build removes
+and recreates `build-out/boot/tinycc/`, including its logs and exports.
 
 ```sh
 git submodule update --init vendor/stage0-posix vendor/mescc-tools
@@ -497,11 +519,13 @@ The test script itself exits with zero when the check passes.
 Did TinyCC change the instructions that ask the kernel to exit?
 The test normally deletes the executable when it finishes. Use
 Python's debugger to pause at the success message on line 65
-of `tests/tinycc/answer.py`. This block prints the bytes from
-`crt1.o` and then from the program that just ran.
+of `tests/tinycc/answer.py`. Ask `readelf` which calls the linker
+has to fill in. Then print the bytes from `crt1.o` and from
+the program that just ran.
 
 ```sh
 python3 -m pdb -c 'break 65' -c continue tests/tinycc/answer.py <<'PDB'
+!rc = subprocess.call(['readelf', '-r', folder / 'crt1.o'])
 p (folder / 'crt1.o').read_bytes()[0x68:0x76].hex(' ')
 p program.read_bytes()[0xa8:0xb6].hex(' ')
 continue
@@ -509,19 +533,28 @@ quit
 PDB
 ```
 
-Each row starts at the call to `main`, `0x34` bytes into
-`_start`. In the object, the code begins at file offset
-`0x34`. In the executable, it begins at `0x74`. Add `0x34`
-to each to get the two starting offsets above. Look for
+Find the row ending in `main`. It tells the linker to patch a
+four-byte field at offset `0x35` in the code section. Back up
+one byte to find the call opcode at `0x34`.
+
+The code starts at file offset `0x34` in the object and `0x74`
+in the executable. Add `0x34` to each to get `0x68` and `0xa8`,
+the starts of these two rows.
 
 ```text
 e8 fc ff ff ff 89 c3 b8 01 00 00 00 cd 80
 e8 22 00 00 00 89 c3 b8 01 00 00 00 cd 80
 ```
 
-The linker filled in the call distance. The next instruction
-is at file offset `0xad`. Add `0x22` to reach `main` at `0xcf`.
-The bytes after the call are identical. Compare them with
+Why does the object hold `fc ff ff ff`, or −4? The linker
+measures from the start of the field (`R_386_PC32`). The processor
+counts from the end, four bytes later. The −4 makes up the
+difference.
+
+In the executable the field starts at `0xa9`. The linker wrote
+`0xcf − 0xa9 − 4 = 0x22`. Add that to the next instruction's
+offset, `0xad`, and we land at `main` at `0xcf`. The bytes
+after the call are identical. Compare them with
 [our first exit](cc-first.md#work-backward-from-exit).
 
 </details>
@@ -649,8 +682,11 @@ The last job built our first TinyCC.
 Two builds later, the digest of `tcc-boot1` matched the one
 live-bootstrap published.
 
-Back to [our first question](start.md). Where did the system
-call go? In our 226-byte program Forth put the call to `main`
+Back to [our first question](start.md). Where does the call to
+the kernel come from? In both programs, `main` returns 42 to
+its caller. **The startup code asks the kernel to exit.**
+
+In our 226-byte program Forth put the call to `main`
 at [file offset `0x90`](cc-program.md#start-the-executable).
 TinyCC linked in `_start` from `crt1.o` and put the call at
 `0xa8`. Each call saves the address of the next instruction,

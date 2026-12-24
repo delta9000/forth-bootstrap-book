@@ -18,8 +18,8 @@ That's the [size field](cc-program.md#finish-a-call-after-writing-it)
 where we saw four zeros.
 
 ```sh
-build locals < "$work/test.c"
-od -An -tx1 -j200 -N38 "$work/out"
+build locals < "$work/test.c" &&
+  od -An -tx1 -j200 -N38 "$work/out"
 ```
 
 Expect 272 bytes and `exit 42`. Look for the three copies of
@@ -110,8 +110,8 @@ in slot 0. We can look up that entry by name in the compiler's
 **symbol table**.
 
 Now go back to `return x + x;`. Our `atom` would demand a
-number at the first `x`. Here's the extra choice in the
-bootstrap's `cc-parse-operand`.
+number at the first `x`. We already loaded the bootstrap's
+`cc-parse-operand`. Find the extra choice inside it.
 
 ```forth excerpt=cc/100-cc-expr.fth lines=498-498
   tok-kind @ tk-ident = if, cc-parse-ident          exit, then,
@@ -151,8 +151,9 @@ Finish the compiler with the same run line as before.
 compile-file
 ```
 
-Test your own version with `build < "$work/test.c"`, then repeat
-only the `od` line from the [byte check](#where-does-x-keep-its-value).
+For your own version, repeat the [byte check](#where-does-x-keep-its-value)
+with `build` in place of `build locals`. Keep the `&&` so Bash
+only shows the bytes if the build succeeded.
 
 After the four bytes for the frame size comes the first
 `8d 45 f8`. It puts the address of `x` in `eax`. The last
@@ -200,15 +201,16 @@ status. Save the changed C. This time read to the end of the
 file so you can see the last store.
 
 ```sh
-build locals < "$work/test.c"
-od -An -tx1 -j200 "$work/out"
+build locals < "$work/test.c" &&
+  od -An -tx1 -j200 "$work/out"
 ```
 
 <details>
 <summary>Hint about the copy</summary>
 
 Draw one box for each declaration. Which gets a copy of `x`?
-For the last store (`89 01`), find `8d 45 f8 31 d2 52 50`.
+Look for the last `8d 45 f8 31 d2 52 50` before the final
+store (`89 01`). The first one belongs to the initialization.
 Which address did the program save before reading `x + z`?
 
 </details>

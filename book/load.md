@@ -196,9 +196,10 @@ include cc/119-cc-runtime.fth
 <details>
 <summary>Source for the driver and its write loop</summary>
 
-A write can accept fewer bytes than requested. If it accepts 100,
-`tool-pointer` advances by 100 and `tool-count` falls to 126. The
-next write starts at the first unwritten byte.
+Our guest accepts all 226 bytes in one write. Why use a loop?
+Suppose the first write accepted only 100. Then `tool-pointer`
+would advance by 100 and `tool-count` would fall to 126. The
+next write would start at the first unwritten byte.
 
 ```forth file=tinycc/tool-compile.fth
 \ tinycc/tool-compile.fth -- the driver that compiles one program against

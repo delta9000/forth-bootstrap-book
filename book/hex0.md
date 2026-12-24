@@ -36,10 +36,10 @@ run `syscall6` from the start. Linux already supplies the kernel.
 Run only trusted programs. They have your permissions on the host.
 
 ```sh
-work=$(mktemp -d)
-printf '%s\n' '21 21 + 0 0 0 0 0 1 syscall6' > "$work/answer.fth"
+linux_work=$(mktemp -d)
+printf '%s\n' '21 21 + 0 0 0 0 0 1 syscall6' > "$linux_work/answer.fth"
 status=0
-./seed-forth "$work/answer.fth" || status=$?
+./seed-forth "$linux_work/answer.fth" || status=$?
 printf 'exit %s\n' "$status"
 ```
 
@@ -55,7 +55,7 @@ same shell, run the file you just made through `qemu-i386`.
 
 ```sh
 status=0
-qemu-i386 ./seed-forth "$work/answer.fth" || status=$?
+qemu-i386 ./seed-forth "$linux_work/answer.fth" || status=$?
 printf 'exit %s\n' "$status"
 ```
 
@@ -66,7 +66,7 @@ a 32-bit C library.
 </details>
 
 You can also load the library and give it a job. Use
-`./seed-forth forth/010-lib.fth "$work/answer.fth"` to repeat
+`./seed-forth forth/010-lib.fth "$linux_work/answer.fth"` to repeat
 the example with the library’s interpreter.
 
 ## Check the stack and the reader
@@ -1054,19 +1054,22 @@ E9 5B FE FF FF              ; jmp drop (rel32 = 0x1B1 - 0x356)   ; restore the t
 
 ## Compile the same C function under Linux
 
-Save `int main(void) { return 42; }` as `answer.c`. The Linux
-driver gets its paths from the command line. Compare the
-[job on the QEMU disk](load.md). Both load the compiler in
-the same order and call `tinycc/tool-compile.fth`.
+Keep the Linux output separate from the
+[QEMU reference](load.md#rebuild-the-reference). Both jobs
+load the compiler in the same order and call `tinycc/tool-compile.fth`.
+The Linux driver gets its paths from the command line.
 
 ```sh
-./seed-forth forth/010-lib.fth tests/cc/job.fth "$work/answer" answer.c
-wc -c < "$work/answer"
+linux_work=$(mktemp -d)
+printf '%s\n' 'int main(void) { return 42; }' > "$linux_work/answer.c"
+./seed-forth forth/010-lib.fth tests/cc/job.fth \
+  "$linux_work/answer" "$linux_work/answer.c" &&
+  wc -c < "$linux_work/answer"
 ```
 
-Expect `226`. If you saved the QEMU output, compare the two
-files with `cmp`. The paths are different but the instructions
-are the same.
+Expect `226`. If you built the QEMU reference in this shell, run
+`cmp "$work/answer" "$linux_work/answer"`. Silence and status 0
+mean all 226 bytes match.
 
 ```forth file=tests/cc/job.fth
 \ tests/cc/job.fth -- the seed's job that compiles one test program.
@@ -1108,9 +1111,17 @@ build the same 31 products. Of the 32 files exported, only
 
 You may still see `hex0-export` in either log. This program copies
 the files back to disk. The first TinyCC compiles it from C, long
-after the kernel has started. To distinguish the boots, look for
-the `hex0 /seed/000-seed.hex0 /seed-forth` command above. Only
-the older boot runs it.
+after the kernel has started. Look for a line containing only
+`hex0`. The older shell prints the command on two lines in
+`build-out/tinycc/one-boot/boot.txt`.
+
+```text
+hex0
+/seed/000-seed.hex0 /seed-forth
+```
+
+Only the older boot has those two lines. Both logs then show
+`/seed-forth` followed by `/boot/start.fth` on the next line.
 
 With Python 3.11 or later and `curl` available, fetch the
 remaining submodules and archives from `forth-bootstrap/`.

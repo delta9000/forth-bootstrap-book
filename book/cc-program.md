@@ -125,7 +125,8 @@ status. Mark the byte you think will change in the load
 <summary>Hint about the exit status</summary>
 
 The lesson reports the low eight bits of the return value.
-How many different values fit in eight bits?
+How many different values fit in eight bits? In the load,
+the four bytes after `b8` hold the number, low byte first.
 
 </details>
 

@@ -308,7 +308,12 @@ class BuildComparison(unittest.TestCase):
             call = start + 0x34
             self.assertIn(f".read_bytes()[{call:#x}:{call + len(row):#x}]", chapter)
             self.assertEqual(row[5:], bytes.fromhex("89 c3 b8 01 00 00 00 cd 80"))
-        self.assertEqual(0xad + int.from_bytes(exe[1:5], "little", signed=True), 0xcf)
+        # R_386_PC32 uses the field address. The processor uses the next instruction.
+        addend = int.from_bytes(obj[1:5], "little", signed=True)
+        distance = int.from_bytes(exe[1:5], "little", signed=True)
+        self.assertEqual(addend, -4)
+        self.assertEqual(distance, 0xcf + addend - 0xa9)
+        self.assertEqual(0xad + distance, 0xcf)
 
     def test_last_c_example_is_the_program_sent_to_guest_tinycc(self):
         # Read the literal without importing or running the boot test.

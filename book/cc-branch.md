@@ -103,8 +103,8 @@ The [Forth test](arena.md#keeping-a-decision-alive) combined
 the two halves of a cell. Here we'll test them separately.
 When can we skip the second test?
 
-The jump ends at `0xf1`. The first instruction after the block
-is at `0x110`. Predict the four bytes after `0f 84` before you
+The first byte after the jump is at `0xf1`. The instruction
+after the block starts at `0x110`. Predict the four bytes after `0f 84` before you
 look at the file.
 
 ```sh

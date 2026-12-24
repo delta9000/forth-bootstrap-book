@@ -15,7 +15,9 @@ builds TinyCC. Then we'll use TinyCC to compile `twice(21)` in C.
 If you can read a short C function, you can follow the main text with
 the full listings closed. Try each prediction before opening its answer.
 The short Forth excerpts show the decisions behind the examples. The
-full listings let you reconstruct the files that made them.
+full listings let you reconstruct 31 files, including the entire
+Forth source of the C compiler. The pinned checkout supplies the
+assembler, kernel and other inputs needed to run them.
 
 For a short visit, [predict what two calls to the same file will print](book/boot.md),
 [find the byte the status hides](book/cc-program.md#one-byte-the-status-hides)
@@ -55,9 +57,10 @@ Python observes the result through QEMU's debugger. Use trusted
 source, as you would for any program you boot.
 
 Every exercise starts a fresh machine. Within the [full TinyCC
-boot](book/tinycc.md#reproduce-the-boot), the same Forth dictionary
-survives all fifteen compiler jobs. The last chapter shows how to
-fetch those extra inputs and check the results against live-bootstrap.
+boot](book/tinycc.md#reproduce-the-boot), the library stays in memory
+through all fifteen Forth jobs. Each job loads the compiler afresh.
+The last chapter shows how to fetch the extra inputs and check
+the results against live-bootstrap.
 
 ## Build the C compiler one step at a time
 
@@ -84,8 +87,9 @@ To inspect the job alone from the book root, run `python3 tools/steps.py math`.
 
 ## Check the edition
 
-Run from the book root with Python 3.11+, Node.js 22+ and Git.
-The second command also needs the exercise tools above.
+Run from the book root with Python 3.11+, Node.js 22+, Git,
+Bash, coreutils and diffutils (for `cmp`). The second command
+also needs the exercise tools above.
 
 ```sh
 ./check.sh --static
@@ -95,7 +99,7 @@ The second command also needs the exercise tools above.
 Both check the indexed submodule commit and tracked files, run
 regression tests, reconstruct the listings and validate links and
 exercise declarations. The full check assembles the sector, checks
-instruction comments against machine code and runs **39 examples**
+instruction comments against machine code and runs **41 examples**
 and **ten compiler steps** under QEMU. Allow several minutes. The
 [full TinyCC build](book/tinycc.md#reproduce-the-boot) is separate.
 
@@ -120,7 +124,8 @@ seed and runs its ten examples.
   accounts for every numbered source in `seed/`, `forth/` and `cc/`,
   the load list itself, the five jobs and the two compiler drivers.
   The book also reconstructs the boot sector, its primitives,
-  the reader, the code that resumes Forth and the two-call demo.
+  the reader, the code that resumes Forth and `boot/answer.fth`,
+  the job the demo runs twice.
   A regression test compares the register example
   with the assembler and library definitions in the pinned checkout.
 - Each `step=` block adds definitions to the previous job. The
