@@ -29,6 +29,10 @@ It saves the path to a fresh directory in `work` and defines
 source ../tools/lesson.sh
 ```
 
+When a later exercise says to save C in `"$work/test.c"`,
+run `printf '%s\n' "$work/test.c"` in Bash. Paste the printed
+path into your editor. Each new session gets a new directory.
+
 Give `build` a step name to try the code from the book.
 Each build starts at the boot sector. In that one boot,
 Forth writes a program and the guest kernel runs it. We get a
@@ -142,8 +146,11 @@ so far. `cc-emit-4le` writes the low four bytes of a cell, low
 byte first. `x{` uses the [same hex reader as `c{`](control.md#where-the-bytes-go)
 with this new destination.
 
-The three includes below give us the [arena](arena.md), the
-input and output buffers, and the [ELF header writer](cc-output.md#source-for-the-executable-format-and-instructions).
+If you're typing along, open the file you chose under
+**Type your own compiler** in [the setup](#set-up-the-file).
+Copy both Forth blocks and the final run line.
+Keep the three `include` lines. They give us the [arena](arena.md),
+the buffers and the [ELF header writer](cc-output.md#source-for-the-executable-format-and-instructions).
 
 ```forth step=emit
 include forth/020-cc-arena.fth

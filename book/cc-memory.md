@@ -198,11 +198,11 @@ lines of bytes show what changed.
 <details>
 <summary>Check the step and the offset</summary>
 
-Each pack now takes two bytes. The second starts at 1002 and
-its price is at 1003. The compiler reaches the `imul` line and
-writes a multiply by 2. That's `69 c0 02 00 00 00 99` at
-offset 334. At 393, `05 01 00 00 00` gives the new field
-offset of 1.
+Each pack now takes two bytes. If we again draw the array
+starting at 1000, the second pack starts at 1002 and its price
+is at 1003. At offset 334, `69 c0 02 00 00 00` multiplies
+`eax` by 2. The next byte, `99`, extends the sign into `edx`.
+At 393, `05 01 00 00 00` adds the new field offset of 1.
 
 </details>
 

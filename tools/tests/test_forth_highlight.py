@@ -162,7 +162,7 @@ class ForthHighlightTests(unittest.TestCase):
         overflow, short = result["blocks"]
         self.assertEqual(overflow["attrs"]["tabindex"], "0")
         self.assertEqual(overflow["attrs"]["role"], "region")
-        self.assertEqual(overflow["attrs"]["aria-label"], "Forth listing, scroll horizontally")
+        self.assertEqual(overflow["attrs"]["aria-label"], "Forth listing 1, scroll horizontally")
         self.assertEqual(short["attrs"], {})
         # Resizing back to no overflow removes the extra tab stop and label.
         self.assertEqual(result["resizedAttrs"], [{}, {}])
@@ -178,9 +178,33 @@ class ForthHighlightTests(unittest.TestCase):
         self.assertTrue(block["unchanged"])
         self.assertEqual(block["attrs"], {
             "tabindex": "0", "role": "region",
-            "aria-label": "boot/sector.s listing, scroll horizontally",
+            "aria-label": "boot/sector.s listing 1, scroll horizontally",
         })
         self.assertEqual(result["resizedAttrs"], [{}])
+
+    def test_overflowing_listings_keep_their_contents_and_gain_focus(self):
+        for lang, label in [("sh", "Shell"), ("c", "C"), ("hex0", "hex0"), ("other", "Code")]:
+            with self.subTest(lang=lang):
+                result = run_highlighter(blocks=[{
+                    "text": "example", "classes": f"language-{lang} hljs", "overflow": True,
+                }], resize=True)
+                block, = result["blocks"]
+                self.assertTrue(block["unchanged"])
+                self.assertEqual(block["attrs"], {
+                    "tabindex": "0", "role": "region",
+                    "aria-label": f"{label} listing 1, scroll horizontally",
+                })
+                self.assertEqual(result["resizedAttrs"], [{}])
+
+    def test_shell_labels_stay_distinct_when_more_listings_overflow(self):
+        result = run_highlighter(blocks=[
+            {"text": "pwd", "classes": "language-sh"},
+            {"text": "ls", "classes": "language-sh", "overflow": True},
+        ], reveal=True)
+        labels = [attrs["aria-label"] for attrs in result["resizedAttrs"]]
+        self.assertEqual(labels, ["Shell listing 1, scroll horizontally",
+                                  "Shell listing 2, scroll horizontally"])
+        self.assertEqual(result["blocks"][1]["attrs"]["aria-label"], labels[1])
 
     def test_revealed_or_sidebar_resized_listings_gain_keyboard_access(self):
         result = run_highlighter(blocks=[{"text": ": newly-visible ;"},
@@ -189,11 +213,11 @@ class ForthHighlightTests(unittest.TestCase):
                                         {"text": "inline", "classes": "language-text", "pre": False}], reveal=True)
         self.assertEqual(result["resizedAttrs"][0]["tabindex"], "0")
         self.assertEqual(result["resizedAttrs"][0]["role"], "region")
-        self.assertEqual(result["resizedAttrs"][1], {})
+        self.assertEqual(result["resizedAttrs"][1]["aria-label"], "C listing 2, scroll horizontally")
         self.assertEqual(result["blocks"][2]["attrs"], {})
         self.assertEqual(result["resizedAttrs"][2], {
             "tabindex": "0", "role": "region",
-            "aria-label": "Text listing, scroll horizontally",
+            "aria-label": "Text listing 3, scroll horizontally",
         })
         self.assertEqual(result["resizedAttrs"][3], {})
 

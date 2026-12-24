@@ -602,9 +602,12 @@ For each call the compiler writes `E8 00 00 00 00`. It must
 remember **both places to patch**. The word `cc-add-fixup-to-list`
 keeps two cells per call. One holds the file offset of the four
 bytes after `E8`. The other links to the previous entry for `app`.
-When we reach the definition, we follow the links and fill in
-each distance. The calls go to the same place, but each starts
-from a different address.
+Where does the list start? The cell for `app` found by
+`cc-sym-call-fixups` points to the newest entry. After two
+calls we can follow it to the second entry, then the first,
+then zero. At the definition the compiler fills in both
+distances and clears that cell. The calls go to the same
+place, but each starts from a different address.
 
 <details>
 <summary>Source for lexer state and capacity checks</summary>

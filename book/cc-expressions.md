@@ -123,8 +123,10 @@ runs, those two bytes push `edx` and `eax` onto its own stack.
 
 </details>
 
-The second `atom` reads 4. The word `r>` retrieves the
-row and `cc-native-binop-apply` writes the instructions for multiplication.
+The second `atom` reads 4. The word `r>` retrieves the operator
+row and `cc-native-binop-apply` writes the multiplication.
+At run time the load of 4 overwrites 2. The program moves 4
+aside, pops 2 back into `edx:eax` and multiplies to get 8.
 
 At `;` we get zero. `drop` removes that zero, and the last word
 gives the semicolon back. If we had seen another `*` the loop

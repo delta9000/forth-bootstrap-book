@@ -11,8 +11,9 @@ the [boot sector’s dictionary](boot.md) depends on this file.
 Start in `forth-bootstrap/` on x86-64 Linux with Git, Bash and
 coreutils. The assembler reads **hex0**, pairs of hexadecimal
 digits with comments, and writes the bytes they describe. The
-host runs the assembler as a 64-bit program. Its output,
-`seed-forth`, is a 32-bit i386 program.
+host runs the assembler as a 64-bit program. The build script
+feeds it `seed/000-seed.hex0` to produce `seed-forth`, a 32-bit
+i386 program.
 
 ```sh
 git submodule update --init vendor/stage0-posix
@@ -1111,8 +1112,8 @@ after the kernel has started. To distinguish the boots, look for
 the `hex0 /seed/000-seed.hex0 /seed-forth` command above. Only
 the older boot runs it.
 
-In `forth-bootstrap/`, fetch the remaining submodules and the
-builder-hex0 archive.
+With Python 3.11 or later and `curl` available, fetch the
+remaining submodules and archives from `forth-bootstrap/`.
 
 ```sh
 git submodule update --init --recursive

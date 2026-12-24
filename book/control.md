@@ -919,25 +919,32 @@ start-files
 
 ## Check the boundary
 
-Put `include byte.fth` on one line and `emit` on the next. Predict
-the output for two versions of `byte.fth`, one containing `72` and
-one containing `72 \ comment`. Neither has a final newline.
+In `job.fth`, put `include byte.fth` on one line and `emit` on
+the next. Predict the output for two versions of `byte.fth`,
+one containing `72` and one containing `72 \ comment`. Neither
+has a final newline.
+
+Run `python3 boot/lesson.py run job.fth --include byte.fth`.
+The option `--include` puts the file on the guest disk. The
+Forth word `include` reads it.
 
 <details>
-<summary>Run both versions without a final newline</summary>
+<summary>Make and run both versions without a final newline</summary>
 
-Run this from `forth-bootstrap/`. The `--include` option copies a
-host file to the guest disk under its last path component,
-`byte.fth`. The Forth word `include` reads it. `printf '%s'` adds
-no newline.
+Run this from `forth-bootstrap/`. The guest sees the main file
+as `/job.fth`. Each `--include` file keeps its last path component.
+`printf '%s'` adds no newline.
 
 ```sh
-work=$(mktemp -d)
-printf 'include byte.fth\nemit\n' > "$work/job.fth"
-for body in '72' '72 \ comment'; do
-  printf '%s' "$body" > "$work/byte.fth"
-  python3 boot/lesson.py run "$work/job.fth" --include "$work/byte.fth" | od -An -tx1
-done
+(
+  set -eu
+  work=$(mktemp -d)
+  printf 'include byte.fth\nemit\n' > "$work/job.fth"
+  for body in '72' '72 \ comment'; do
+    printf '%s' "$body" > "$work/byte.fth"
+    python3 boot/lesson.py run "$work/job.fth" --include "$work/byte.fth" | od -An -tx1
+  done
+)
 ```
 
 </details>

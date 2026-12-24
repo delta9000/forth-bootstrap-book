@@ -53,7 +53,11 @@ class StepImages(unittest.TestCase):
             if isinstance(status, tryit.Refusal):
                 return None
             if step in ("emit", "digits", "literal"):
-                value = int(source) if step == "digits" else 42
+                if step == "digits":
+                    value = int(source)
+                else:
+                    value = 8 if b"010" in source else 42
+                self.assertEqual(status, value & 255)
                 image = small_image(b"\xb8" + value.to_bytes(4, "little"))
             elif step in ("pair", "math"):
                 image = small_image(bytes(range(6 if step == "pair" else 64)))
@@ -76,6 +80,12 @@ class StepImages(unittest.TestCase):
     def test_digits_cannot_truncate_298_to_42(self):
         with self.assertRaises(ValueError):
             self.check_images(("digits", b"298"), 86)
+
+    def test_leading_zero_is_octal_only_in_c(self):
+        for step, source in [("digits", b"010"), ("literal", b"int main(void) { return 010; }\n")]:
+            # Flip a high byte. The guest still reports the expected low byte.
+            with self.subTest(step=step), self.assertRaisesRegex(ValueError, "offset 85"):
+                self.check_images((step, source), 86)
 
     def test_identical_short_programs_can_share_a_bad_header(self):
         for offset in (68, 72):

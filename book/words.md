@@ -89,8 +89,10 @@ arguments followed by the call number.
 - [`begin, … while, … repeat,`](control.md#add-up-the-prices) compiles
   a loop. The part before `while,` produces a flag. The test consumes
   it. Zero leaves the loop. Otherwise the body runs and we test again.
-- [`' twice execute`](library.md#where-should-execute-return) looks up
-  `twice` and runs it. With 7 on the stack it leaves 14.
+- `: twice dup + ; 7` [`' twice execute`](library.md#where-should-execute-return)
+  defines `twice`, looks it up and runs it on 7, leaving 14.
+  Define it in the same job. A failed lookup gives zero,
+  which is unsafe to pass to `execute`.
 
 Spaces matter. In `if,` the comma belongs to the name. In `6 ,`
 the comma is a word on its own.

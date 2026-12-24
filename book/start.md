@@ -52,21 +52,29 @@ one more `+` and you'll get `49`.
 
 ## Try the first file
 
-We'll boot a virtual PC in QEMU. Use x86 Linux with Git, Python 3.11 or later,
-GNU binutils for x86 and `qemu-system-x86_64` with SeaBIOS.
-Allow 4 GiB of memory for the guest. You can also follow the
-stack on paper and [see where we're going](#the-whole-bootstrap-on-one-page).
+We'll boot a virtual PC in QEMU. Use x86-64 Linux with Git,
+Python 3.11 or later, GNU binutils and `qemu-system-x86_64`
+with SeaBIOS. Allow 4 GiB of memory for the guest. You can also
+follow the stack on paper and [see where we're going](#the-whole-bootstrap-on-one-page).
 
-From the root of the book checkout, get the sources for this edition.
-If you're reading the offline ZIP, see `README.txt` inside it for
-the matching checkout.
+If you're reading online and need the files, clone this edition.
+
+```sh
+git clone --branch optimize/seed https://github.com/delta9000/forth-bootstrap-book.git
+cd forth-bootstrap-book
+```
+
+Already have the book? Start in its root directory. For the
+offline edition, follow `README.txt` to get the matching revision.
+Then fetch the exact Forth sources recorded by that revision.
 
 ```sh
 git submodule update --init forth-bootstrap
 cd forth-bootstrap
 ```
 
-Stay in `forth-bootstrap/` for the exercises. Run this in a shell.
+Stay in `forth-bootstrap/` for the exercises. These commands
+create or replace `answer.fth`, then run it.
 
 ```sh
 printf '%s\n' '21 21 +' > answer.fth
@@ -109,7 +117,7 @@ table, ask **what can we run now?**
 | [Forth library](library.md) | Branches, arrays and a new loop for reading Forth. |
 | [Assembler written in Forth](boot.md#one-word-on-both-sides-of-the-kernel) | A kernel that runs programs and calls back into Forth. |
 | [C compiler written in Forth](cc-first.md) | A command runner, the tools to prepare the C sources and the first working TinyCC. |
-| [TinyCC](tinycc.md#compare-the-right-files) | Successive builds of TinyCC itself. Which file will first match live-bootstrap's build, which starts with a different C compiler? |
+| [TinyCC](tinycc.md#compare-the-right-files) | Successive builds of TinyCC itself. We and live-bootstrap start with different C compilers. At which stage do we first build identical copies of TinyCC? |
 
 On a full boot the library stays in the dictionary while the
 kernel starts. We'll [follow one word](boot.md#one-word-on-both-sides-of-the-kernel)

@@ -74,9 +74,10 @@ the low 32 bits of a 64-bit value and fills the rest with zeros.
 All the bits of 21 fit in the low half. To catch that bug we'll
 need a number that uses the high half too.
 
-Each stack item is a **cell** of eight bytes, or 64 bits. Our x86
-processor is running in 32-bit mode. It holds the top cell in two
-**registers**, storage locations inside the processor.
+Each stack item is a **cell** of eight bytes, or 64 bits.
+The processor keeps the top cell in two **registers**, storage
+locations inside the processor. In 32-bit mode each holds four
+bytes. `eax` holds the low four and `edx` the high four.
 We write the pair as `edx:eax`, high half first.
 
 The next cell down lives in memory. The register `esi` holds its

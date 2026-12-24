@@ -38,12 +38,14 @@ just the reference later, this block and the Bash setup are enough.
 (
   set -eu
   printf '%s\n' 'int main(void) { return 42; }' > "$work/answer.c"
+  : > "$work/answer"
   python3 boot/lesson.py cc "$work/answer.c" -o "$work/answer"
 )
 ```
 
-Expect `226`. Has this file run yet? Could a different file
-have the same length?
+The `: >` line empties any old answer so a failed compilation
+can't leave a stale file for comparison. Expect `226`. Has
+this file run yet? Could a different file have the same length?
 
 ## Compare every byte
 

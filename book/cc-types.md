@@ -34,7 +34,6 @@ If the load can't tell us which type we have, what can?
 
 ## Where do the letters go?
 
-In `int main(void) { return 42; }`, change `42` to `42LL`.
 The decimal loop stops at the first `L`, at byte 26. Why doesn't
 the parser get `LL` as a separate token?
 
@@ -56,9 +55,11 @@ On our i386 target an `int`, a `long` and a pointer each occupy
 four bytes. That's what **ILP32** means. A pointer holds an
 address. A `long long` occupies eight bytes.
 
-`cc-integer-literal-type` checks the spelling and value. With no
-suffix, 42 fits a signed 32-bit `int`. The suffix `LL` selects
-`long long` even for a small value.
+Once `pair,` knows the token is a number, it uses only the value
+in `tok-num`. The full parser calls `cc-integer-literal-type`
+to check both the spelling and the value.
+With no suffix, 42 fits a signed 32-bit `int`. The suffix `LL`
+selects `long long` even for a small value.
 
 | Statement inside `int main(void)` | Type of the expression | Declared return type |
 |---|---|---|

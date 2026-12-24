@@ -132,23 +132,27 @@
         code.classList.add("hljs", "forth-highlighted");
     }
 
-    // Only Forth fences get syntax spans. Plain text (including the linked
-    // sector listing) shares the scrolling behavior but keeps its original DOM.
+    // All fenced listings share keyboard scrolling. Only Forth needs our syntax spans.
     function highlightAll(root) {
-        const codes = root.querySelectorAll("pre > code.language-forth, pre > code.language-text");
-        codes.forEach(code => {
+        const codes = root.querySelectorAll("pre > code");
+        const languages = {"language-forth": "Forth", "language-sh": "Shell",
+                           "language-c": "C", "language-hex0": "hex0", "language-text": "Text"};
+        const labels = new Map();
+        codes.forEach((code, index) => {
             if (code.classList.contains("language-forth")) highlight(code);
+            const classes = Array.from(code.classList);
+            const source = classes.find(name => name.startsWith("file="));
+            const language = classes.find(name => name.startsWith("language-"));
+            const name = source ? source.slice(5) : languages[language] || "Code";
+            labels.set(code, `${name} listing ${index + 1}, scroll horizontally`);
         });
-        // Keep alignment on narrow screens, with keyboard access only for
-        // listings that actually overflow. Print uses soft wrapping instead.
+        // Number listings in document order, even when hidden or too short
+        // to scroll. A resize must not change which listing a label names.
         const updateCode = code => {
             if (code.scrollWidth > code.clientWidth) {
-                const source = Array.from(code.classList).find(name => name.startsWith("file="));
-                const language = code.classList.contains("language-forth") ? "Forth" : "Text";
-                const name = source ? source.slice(5) : language;
                 code.setAttribute("tabindex", "0");
                 code.setAttribute("role", "region");
-                code.setAttribute("aria-label", `${name} listing, scroll horizontally`);
+                code.setAttribute("aria-label", labels.get(code));
             } else {
                 code.removeAttribute("tabindex");
                 code.removeAttribute("role");

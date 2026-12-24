@@ -207,8 +207,9 @@ od -An -tx1 -j200 "$work/out"
 <details>
 <summary>Hint about the copy</summary>
 
-Draw one box for each declaration. Which box receives the
-value of `x` before the assignment?
+Draw one box for each declaration. Which gets a copy of `x`?
+For the last store (`89 01`), find `8d 45 f8 31 d2 52 50`.
+Which address did the program save before reading `x + z`?
 
 </details>
 

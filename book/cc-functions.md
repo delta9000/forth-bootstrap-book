@@ -270,6 +270,11 @@ The test consumes that flag and leaves both original cells.
 After each exchange `1+` adds one to the index. When the test
 fails, `2drop` removes the count and index.
 
+How can the caller still clear the arguments? The last line
+of `cc-native-parse-args` is `dup cc-native-reverse-args`.
+The loop uses one copy of the count. The other goes back to
+`cc-parse-call`.
+
 Now try the body. `dup 8 * >r` saves the index in bytes on the
 return stack. `1-` subtracts one, so `over 1-` gives the last
 index. Follow the next `over -` to find the slot at the far end.

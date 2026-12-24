@@ -37,10 +37,11 @@ keeps its own x86-64 sources, labs and route through GCC to Linux.
 
 ## Get the files for the first example
 
-Start in this repository on x86-64 Linux with Git, Bash, Python 3.11+,
+Use x86-64 Linux with Git, Bash, Python 3.11+,
 GNU binutils and QEMU system emulation (`qemu-system-x86_64` with
 SeaBIOS). The guest is configured for 4 GiB. The exercises use
-software emulation and need only this one checkout.
+software emulation. If you need the book, [clone this edition](book/start.md#try-the-first-file).
+From the book root, run the following commands.
 
 ```sh
 git submodule update --init forth-bootstrap
@@ -149,9 +150,11 @@ seed and runs its ten examples.
 
 ## Render and package
 
-Use mdBook 0.5.4, as in the Pages workflow.
+From the book root, use mdBook 0.5.4, Python 3.11+, Git and Node.js 22+.
+The packager checks the Forth checkout against the book's pin.
 
 ```sh
+git submodule update --init forth-bootstrap
 mdbook build
 python3 tools/check-links.py --html docs
 python3 tools/check-highlighting.py --html docs

@@ -820,7 +820,7 @@ those jumps replaced.
 <details>
 <summary>What if two jumps changed the same address?</summary>
 
-Each time a job uses `native!`, `remember` logs the address and
+The job's version of `native!` calls `remember` to log the address and
 eight original bytes before the five-byte jump goes in. The log
 holds 255 entries. Restoring them in reverse order undoes the
 second jump first and the original change last. `unpatch` itself
@@ -838,9 +838,13 @@ resident words at `0x30000`.
 One of those resident words is a variable called `runs`. It starts
 at zero. On each call, `resume` opens the file named by argument 1
 and adds one to `runs`. Now `start-files` sees the argument list and
-switches `key` to file input.
+points `key` at `file-key`.
 
-So the second job defines `twice` again and builds a fresh
+That jump can stay in place. Both ends are resident. Forth
+compiled `start-files` before it added logging to `native!`,
+so the next call simply writes the same jump again.
+
+The second job defines `twice` again and builds a fresh
 `answers` table. By the time it reads `runs`, the same cell
 that held 1 now holds 2. That's how `runs @ 1-` picks the
 second entry.

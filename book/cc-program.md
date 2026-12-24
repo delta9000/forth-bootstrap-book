@@ -195,7 +195,9 @@ No teaching step is needed.
 )
 ```
 
-For the first variant, expect these three lines before `cmp`.
+`exec` prints the guest's status and returns zero to Bash on
+success. That's why `set -e` lets us reach `cmp`. For the first
+variant, expect these three lines before the comparison.
 
 ```text
 226

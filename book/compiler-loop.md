@@ -169,7 +169,8 @@ on the stack on purpose. Does the data at that address survive too?
 
 Switch to `run`. Now the library uses `token` to read each
 word at the top level. Our code can call `token` too. In both
-files below it reads `hello` and leaves `1 TIB 5` on the stack.
+files below, `1` puts the file number for standard output on
+the stack. Then `token` reads `hello` and adds `TIB 5`.
 The first system call
 [writes five bytes](reader.md#crossing-into-the-kernel) from `TIB`.
 The second uses the byte count as the exit status.

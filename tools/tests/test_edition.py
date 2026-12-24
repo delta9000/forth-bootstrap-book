@@ -295,6 +295,21 @@ class BuildComparison(unittest.TestCase):
         self.assertIn(f"fosslinux/live-bootstrap/blob/{commit}/steps/tcc-0.9.26/"
                       "tcc-0.9.26.x86.checksums", chapter)
 
+    def test_linked_exit_walkthrough(self):
+        chapter = (edition.BOOK / "tinycc.md").read_text()
+        script = (edition.SOURCE / "tests/tinycc/answer.py").read_text().splitlines()
+        line = int(re.search(r"pdb -c 'break (\d+)'", chapter)[1])
+        self.assertIn("guest TinyCC: twice(21) exited 42", script[line - 1])
+        # Check the printed byte counts, patched target and common exit.
+        # The two files themselves are produced by the separate full boot.
+        rows = re.search(r"^```text\n(e8 [0-9a-f ]+)\n(e8 [0-9a-f ]+)\n```$", chapter, re.M)
+        obj, exe = map(bytes.fromhex, rows.groups())
+        for start, row in [(0x34, obj), (0x74, exe)]:
+            call = start + 0x34
+            self.assertIn(f".read_bytes()[{call:#x}:{call + len(row):#x}]", chapter)
+            self.assertEqual(row[5:], bytes.fromhex("89 c3 b8 01 00 00 00 cd 80"))
+        self.assertEqual(0xad + int.from_bytes(exe[1:5], "little", signed=True), 0xcf)
+
     def test_last_c_example_is_the_program_sent_to_guest_tinycc(self):
         # Read the literal without importing or running the boot test.
         script = (edition.SOURCE / "tests/tinycc/answer.py").read_text()

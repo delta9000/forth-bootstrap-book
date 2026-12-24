@@ -127,9 +127,10 @@ How did `1f` get there? After writing `0f 84`, the placeholder
 word saves the file offset `0xed` on the Forth data stack and
 writes four zeros. The body starts at `0xf1`.
 
-Now `cc-parse-stmt-fwd` calls `choose-stmt` again. It sees `{`,
-gives it back and calls `basic`. That brings us to
-`cc-parse-compound`, which reads through the matching `}`.
+Why call `cc-parse-stmt-fwd` again? The body could start with
+another `if`, which `basic` alone would reject. In our example
+`choose-stmt` sees `{`, gives it back and calls `basic`. That
+brings us to `cc-parse-compound`, which reads through the matching `}`.
 The next free byte is now at `0x110`. We still have `0xed` on
 the stack.
 

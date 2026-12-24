@@ -217,14 +217,20 @@ def check_steps(jobs, examples, images, runner, pool):
     cases = {where.split(":")[0]: (body.encode(), int(expect["status"]))
              for where, kind, body, expect in examples if kind == "compiler" and "status" in expect}
     literal, _ = cases["load.md"]
+    # The decimal loop and the C lexer give different meanings to a leading zero.
+    loads = [
+        ("digits", b"17", 17), ("digits", b"298", 298), ("digits", b"010", 10),
+        ("literal", b"int main(void) { return 010; }\n", 8),
+    ]
     invalid = Refusal(1, b"")
     trials = [
-        ("emit", b"", 42), ("digits", b"42", 42), ("digits", b"17", 17), ("digits", b"298", 42),
+        ("emit", b"", 42), ("digits", b"42", 42),
         ("digits", b"", invalid), ("digits", b"42;", invalid),
         ("literal", literal, 42), ("literal", b"int main(void) { return 42 }", invalid),
         ("literal", literal + b"7", invalid), ("pair", literal, 42),
         ("math", *cases["cc-expressions.md"]),
     ]
+    trials.extend((step, source, value & 255) for step, source, value in loads)
     trials.extend(("math", body.encode(), diagnostic(expect))
                   for _, kind, body, expect in examples if kind == "compiler" and "error" in expect)
     # Starting with main we must match the *whole* bootstrap output.
@@ -252,10 +258,9 @@ def check_steps(jobs, examples, images, runner, pool):
             first[84:] != bytes.fromhex("b8 2a 00 00 00 89 c3 b8 01 00 00 00 cd 80") or
             not first == results["digits", b"42"] == results["literal", literal]):
         raise ValueError("expected three identical 98-byte programs")
-    if results["digits", b"17"] != first[:85] + bytes([17]) + first[86:]:
-        raise ValueError("digits must change only offset 85 for 17")
-    if results["digits", b"298"] != first[:86] + b"\x01" + first[87:]:
-        raise ValueError("digits must preserve the second byte of 298")
+    for step, source, value in loads:
+        if results[step, source] != first[:85] + value.to_bytes(4, "little") + first[89:]:
+            raise ValueError(f"{step} on {source!r} must load {value} at offset 85")
     for step, page, size in (("pair", "load.md", 6), ("math", "cc-expressions.md", 64)):
         length = 84 + size + 9
         header = first[:68] + length.to_bytes(4, "little") * 2 + first[76:84]

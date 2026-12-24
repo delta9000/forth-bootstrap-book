@@ -119,9 +119,16 @@ number. Both stop with status 1 and an empty output file.
 
 </details>
 
-We've separated the return statement from the expression
-inside it. Stick to small decimal integers for now. The lexer
-recognizes more spellings than `load,` can handle.
+Try one more spelling. Keep the first input free of newlines.
+
+```sh
+printf '%s' 010 | build digits
+printf '%s\n' 'int main(void) { return 010; }' | build literal
+```
+
+The decimal loop gives 10. The C lexer sees a leading zero
+and reads `010` in base eight, giving 8. Stick to small
+decimal integers without leading zeros for now.
 
 For `50 - 2 * 4` we'll need to save the 50 before we load the 2.
 [How much room does one value need?](cc-output.md)

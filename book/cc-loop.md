@@ -78,13 +78,13 @@ comparison that produces C's 1 for true and 0 for false.
 
 </details>
 
-After `skip-if-zero` the Forth data stack holds two numbers. The first
-is the address the condition will have in memory. The second
-is the file offset of the four bytes we need to fill in.
-`swap >r` puts the address on the return stack. While it waits
-there we compile one assignment. This time `cc-parse-stmt-fwd`
-calls `loop-stmt`. The first token is `x`, so `loop-stmt` hands
-it to `choose-stmt`, which hands it to `basic`.
+After `skip-if-zero` the Forth data stack holds the address
+of the condition and the file offset `0x10e`, in that order.
+`swap >r` saves the address on the return stack. The offset
+stays on the data stack while we compile the assignment.
+This time `cc-parse-stmt-fwd` calls `loop-stmt`. The first
+token is `x`, so `loop-stmt` hands it to `choose-stmt`, which
+hands it to `basic`.
 
 Start with the backward jump. `r>` retrieves the destination for
 `cc-emit-jmp-vaddr`. After the five bytes of the jump we're
@@ -92,7 +92,8 @@ at `0x14c`. Both addresses include the same load address, so
 it cancels in the subtraction. We get `0xdd − 0x14c = −0x6f`,
 or `91 ff ff ff` low byte first.
 
-Now patch the forward jump. The distance is
+Now patch the forward jump. Write at `0x10e`, but count from
+`0x112`, just past those four bytes. The distance is
 `0x14c − 0x112 = 0x3a`. What if we'd patched it before
 writing the backward jump? When `x` reached 42 we'd land
 on the jump back to the comparison and keep testing 42

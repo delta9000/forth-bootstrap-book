@@ -244,7 +244,9 @@ Each call gets its own stretch of stack, its **frame**.
 While the function runs, `esp` moves with each push and pop.
 The **frame pointer** `ebp` gives us a fixed point to measure from.
 
-Follow the stack pointer `esp` down from the caller's first argument.
+The entry routine pushes `argv`, a pointer to the argument list,
+then `argc`, the count. Each gets an eight-byte slot. `main(void)`
+ignores both. Just before the call, `esp` points to `argc`.
 The `call` pushes a four-byte return address. The **prologue**
 saves the caller's frame pointer with `push ebp`, then leaves
 eight bytes unused with `sub esp, 8`. The next instruction, `mov ebp, esp`,

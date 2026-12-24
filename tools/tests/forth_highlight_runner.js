@@ -51,9 +51,8 @@ const document = {
     createDocumentFragment: () => new Node("#fragment", document),
     querySelectorAll: selector => {
         if (selector === "code") return elements;
-        if (selector !== "pre > code.language-forth, pre > code.language-text") throw Error("Unexpected selector: " + selector);
-        return elements.filter(n => n.parentElement.nodeName === "PRE" &&
-            (n.classList.contains("language-forth") || n.classList.contains("language-text")));
+        if (selector !== "pre > code") throw Error("Unexpected selector: " + selector);
+        return elements.filter(n => n.parentElement.nodeName === "PRE");
     }
 };
 for (const input of request.blocks || []) {

@@ -21,6 +21,9 @@ offset  0 1 2 3 4 5 6 7 8
 byte    2 1 · d u p · + LF
 ```
 
+The table shows characters. In ASCII the digits `2` and `1`
+have byte values 50 and 49. A space has value 32.
+
 The sector's scanner calls one stretch of bytes above 32 a
 **token**. It skips leading whitespace and consumes the separator
 that ends a token. We've already passed the space at offset 2
@@ -87,8 +90,8 @@ the end. Only now will the sector try to read a number.
 In `: twice dup + ;`, the colon gets to read `twice` as a name.
 What if we want to write a Forth word that can do that too?
 The sector's scanner has no entry in the dictionary, so we can't
-call it by name. The second file on the disk, `boot/reader.fth`,
-gives us three words we can call.
+call it by name. The second source file in the boot stream,
+`boot/reader.fth`, gives us three words we can call.
 
 | Word | What it leaves |
 |---|---|

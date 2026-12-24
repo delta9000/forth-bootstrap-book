@@ -400,7 +400,7 @@ two stores directly into `half`, using eight bytes.
 </details>
 
 Find the five bytes we just wrote in the middle of `half`. Count
-from the first byte of the link.
+from the first byte of the link. Call its address `H`.
 
 | Offsets from `here` before `constant` | Contents |
 |---|---|
@@ -411,6 +411,10 @@ from the first byte of the link.
 | 18–22 | `B8 15 00 00 00` loads the low half of 21 into `eax` |
 | 23–27 | `BA 00 00 00 00` loads the high half into `edx` |
 | 28–30 | `C2 04 00` returns |
+
+After `21 constant half`, `latest @` gives `H + 4`, the tag.
+Tick reads past the name, so `' half` gives `H + 10`, the code.
+And `here` gives `H + 31`, the first free byte.
 
 <details>
 <summary>Source for immediate words, constants, calls and characters</summary>

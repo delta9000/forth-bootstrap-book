@@ -1,8 +1,8 @@
 # Seed-Forth highlighting
 
 mdBook 0.5.4 bundles highlight.js 10.1.1 without Forth support.
-`forth-highlight.js` runs after mdBook's highlighter and touches only
-`pre > code.language-forth`. It builds spans with DOM text nodes so that
+`forth-highlight.js` runs after mdBook's highlighter and applies
+syntax colors only to `pre > code.language-forth`. It builds spans with DOM text nodes so that
 copied source keeps its original text, including characters such as
 `<` and `&`.
 
@@ -52,8 +52,9 @@ check every foreground against its background at WCAG's 4.5 to 1 threshold
 for small text. Print uses dark text on white.
 On screen, links in prose and tables are underlined. Every fenced listing
 scrolls horizontally within the column even without JavaScript. The
-highlighter adds a keyboard tab stop to overflowing Forth and plain text
-listings and removes it when they fit. Print softly wraps long lines.
+highlighter adds a keyboard tab stop to any overflowing listing and
+removes it when the listing fits. Labels use the language or source path
+and the listing's position on the page. Print softly wraps long lines.
 In `reader.js`, unmodified Left/Right events from any fenced
 code listing stop before mdBook's chapter shortcut, leaving the browser's native
 scrolling, selection and editing action intact. This applies at scroll boundaries

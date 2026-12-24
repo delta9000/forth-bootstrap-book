@@ -74,9 +74,9 @@ Save the C file as `wrapper.c` in `forth-bootstrap/`. Use the
 [same compiler job](load.md#try-it) as before.
 
 ```sh
-wrapper_dir=$(mktemp -d)
 (
   set -eu
+  wrapper_dir=$(mktemp -d)
   python3 boot/lesson.py cc wrapper.c -o "$wrapper_dir/wrapper"
   od -An -tx1 -j144 -N5 "$wrapper_dir/wrapper"
   python3 boot/lesson.py exec "$wrapper_dir/wrapper"
@@ -126,8 +126,9 @@ file it fills in the four bytes after `e8`.
 Which `main` did we just find? In `tinycc/direct-input.c`,
 `mes-libc.c` comes before TinyCC's `tcc.c`. It supplies the parts of
 GNU Mes 0.28's C library TinyCC needs. It begins by including our
-startup code, `tinycc/mes-libc-native.c`. After several functions,
-that file ends with these seven lines.
+startup code, `tinycc/mes-libc-native.c`. Just as we declared
+`app` before calling it, this file declares `int __native_main ();`
+before the wrapper. Here are its final seven lines.
 
 ```c
 int
@@ -362,8 +363,8 @@ without rerunning MesCC.
 From `tcc-mes` onward both builds follow the compiler stages in
 `steps/tcc-0.9.26/pass1.kaem`.
 
-Before you look, predict where the builds first agree. Could
-two different copies of `tcc-boot0` write identical files?
+Which compiler will be the first to match? Could two different
+copies of `tcc-boot0` write identical files?
 
 **Read across each row.** Find the first matching pair. Then
 look one row up to identify the compilers that made those files.
@@ -434,8 +435,8 @@ features enabled.
 
 </details>
 
-**Pause at the first agreement.** Two different copies of
-`tcc-boot0` produced matching `tcc-boot1` files. To check that
+Two different copies of `tcc-boot0` produced the **first
+matching compiler**, `tcc-boot1`. To check that
 result yourself, [run the boot](#reproduce-the-boot). To finish
 on paper, [draw the path from memory](#rebuild-the-path-from-memory).
 
@@ -491,20 +492,37 @@ runs the result. Look for `guest TinyCC: twice(21) exited 42`.
 The test script itself exits with zero when the check passes.
 
 <details>
-<summary>Find the exit instructions on the disk</summary>
+<summary>Compare the startup code before and after linking</summary>
 
-The seventh export is `/usr/lib/mes/crt1.o`. Its 28-byte record
-header starts at disk offset 2,670,130. Check the name and size
-with `od -An -tc -j2670130 -N28 build-out/boot/tinycc/disk.img`.
+Did TinyCC change the instructions that ask the kernel to exit?
+The test normally deletes the executable when it finishes. Use
+Python's debugger to pause at the success message on line 65
+of `tests/tinycc/answer.py`. This block prints the bytes from
+`crt1.o` and then from the program that just ran.
 
-The object starts at 2,670,158. Its code starts 52 bytes in.
-The call to `main` starts another `0x34` bytes in and takes five
-bytes. That puts the next instruction at
-2,670,158 + 52 + 52 + 5 = **2,670,267**.
+```sh
+python3 -m pdb -c 'break 65' -c continue tests/tinycc/answer.py <<'PDB'
+p (folder / 'crt1.o').read_bytes()[0x68:0x76].hex(' ')
+p program.read_bytes()[0xa8:0xb6].hex(' ')
+continue
+quit
+PDB
+```
 
-Run `od -An -tx1 -j2670267 -N9 build-out/boot/tinycc/disk.img`.
-Compare the result with the [exit instructions](cc-first.md#work-backward-from-exit)
-in our first executable.
+Each row starts at the call to `main`, `0x34` bytes into
+`_start`. In the object, the code begins at file offset
+`0x34`. In the executable, it begins at `0x74`. Add `0x34`
+to each to get the two starting offsets above. Look for
+
+```text
+e8 fc ff ff ff 89 c3 b8 01 00 00 00 cd 80
+e8 22 00 00 00 89 c3 b8 01 00 00 00 cd 80
+```
+
+The linker filled in the call distance. The next instruction
+is at file offset `0xad`. Add `0x22` to reach `main` at `0xcf`.
+The bytes after the call are identical. Compare them with
+[our first exit](cc-first.md#work-backward-from-exit).
 
 </details>
 
@@ -632,14 +650,16 @@ Two builds later, the digest of `tcc-boot1` matched the one
 live-bootstrap published.
 
 Back to [our first question](start.md). Where did the system
-call go? In the 226-byte program, `main` returned to
-[`0x95` in the entry routine](cc-program.md#start-the-executable).
-In our last program it returns to `_start` in `crt1.o`, one of
-the files TinyCC linked in.
+call go? In our 226-byte program Forth put the call to `main`
+at [file offset `0x90`](cc-program.md#start-the-executable).
+TinyCC linked in `_start` from `crt1.o` and put the call at
+`0xa8`. Each call saves the address of the next instruction,
+five bytes on. So `main` returns to the code at `0x95` in the
+first file and `0xad` in the last.
 
-Just after the call to `main`, at offset `0x39` in the code,
-are the [nine bytes we wrote by hand](cc-first.md#work-backward-from-exit).
-`89 c3` moves the result of `twice(21)` from `eax` to `ebx`.
+At both places we find the [nine bytes we wrote by hand](cc-first.md#work-backward-from-exit).
+`89 c3` moves the answer from `eax` to `ebx`. This time it
+came from `twice(21)`.
 `b8 01 00 00 00` puts 1 in `eax`. At `cd 80` the kernel gets
 the same request we made in [Forth with `syscall6`](reader.md#crossing-into-the-kernel).
 Exit with **42**.
